@@ -1,22 +1,12 @@
-# OpenCode Desktop GUI Plugin Manifest
-# Contract version matches the plugin API reference (dev branch).
-
-[id]
-name = "opencode-prompt-optimizer"
+# OpenCode Desktop GUI plugin manifest — contract 1.22 (flat keys).
+#
+# capabilities: "server-write" is required for the two POST calls the plugin
+# makes through Server.RequestAsync (create isolated session, send prompt).
+# Reading composer text, model list and polling messages need no capability.
+id = "opencode-prompt-optimizer"
+name = "OpenCode Prompt Optimizer"
 version = "1.0.0"
 contract = "1.22"
-
-[entry]
-file = "init.ts"
-
-[capabilities]
-# Read composer text and current session directory
-composer-read = true
-# Write optimized text back to the composer
-composer-write = true
-# List available models for the user to pick from
-models-read = true
-# No network calls outside the host's configured model channel
-network = false
-# No file system writes
-server-write = false
+entry = "init.ts"
+description = "Optimize the composer draft into a structured prompt"
+capabilities = ["server-write"]

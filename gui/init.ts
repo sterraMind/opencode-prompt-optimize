@@ -1,231 +1,196 @@
 /**
- * OpenCode Desktop GUI Plugin — Prompt Optimizer
+ * OpenCode Desktop GUI plugin entry — Prompt Optimizer.
  *
- * Entry point: registers a composer pill (button) and a command
- * that optimize the user's draft prompt using a configured model.
+ * Contract 1.22: the host loads this module and calls the function given
+ * to `plugin.defineWindow` with a window context. There is no global
+ * `__PLUGIN_CONTEXT__` and no `init` export.
+ *
+ * The composer pill (AddComposerPill) and the command palette entries
+ * (AddCommand) drive `GuiController`, which owns cancellation, stale
+ * write-back protection and undo. Model calls go through the host Server
+ * service in an ISOLATED session (src/host-completion.ts): the user's
+ * active session is never touched, no credentials are read or stored, and
+ * draft text is never logged.
  */
 
+import plugin from "@opencode/plugin";
+import { ModelAdapter } from "./src/model-adapter.ts";
 import {
-  buildOptimizationRequest,
-  parseOptimizedPrompt,
-  formatOptimizedPrompt,
-} from "./src/prompt-assembler.js";
-import { collectContext, formatContext } from "./src/context-collector.js";
-import { createOperation, transition, UndoStack, isLatestOperation } from "./src/state-machine.js";
-import { ModelAdapter } from "./src/model-adapter.js";
-import type { Operation, ContextConfig } from "./src/types.js";
+  completeViaHostServer,
+  type ServerService,
+} from "./src/host-completion.ts";
+import { GuiController } from "./src/gui-controller.ts";
+import { buildOptimizationRequest, extractMentions } from "./src/prompt-assembler.ts";
+import { collectContext, formatContext } from "./src/context-collector.ts";
 
-// --- Host API type declarations (provided by the OpenCode Desktop runtime) ---
-
-declare global {
-  /** The plugin context provided by the OpenCode Desktop host. */
-  var __PLUGIN_CONTEXT__: PluginContext | undefined;
+/** Signal shape used by the composer service (contract 1.22). */
+interface SignalLike {
+  subscribe?(callback: () => void): void;
+  on?(callback: () => void): void;
 }
 
-interface PluginContext {
-  AddComposerPill(spec: ComposerPillSpec): void;
-  AddCommand(spec: CommandSpec): void;
-  GetService(name: string): any;
-}
-
-interface ComposerPillSpec {
-  id: string;
-  order: number;
-  show(props: ComposerPillProps): ComposerPillView | null;
-  run?(props: ComposerPillProps): void;
-}
-
-interface ComposerPillProps {
-  sessionId: string;
-  directory: string;
-}
-
-interface ComposerPillView {
-  label: string;
-  icon?: string;
-  tone?: "default" | "primary" | "danger";
-  title?: string;
-  rows?: string[];
-}
-
-interface CommandSpec {
-  id: string;
-  title: string;
-  description?: string;
-  group?: string;
-  run?(input?: string): void | Promise<void>;
-}
-
+/** Host "Composer" service surface used by this plugin. */
 interface ComposerService {
   Text(): string;
   SetText(text: string): void;
   Directory(): string;
   Model(): { providerId: string; modelId: string } | null;
+  TextChanged?: SignalLike;
+  Submitted?: SignalLike;
+  Focus?(): void;
 }
 
+/** Host "Models" service surface used by this plugin. */
 interface ModelsService {
   List(): Array<{ id: string; providerId: string; label?: string }>;
 }
 
-// --- Plugin state ---
-
-const undoStack = new UndoStack();
-let latestOpId: string | null = null;
-let modelAdapter: ModelAdapter | null = null;
-
-/**
- * Get the host services, with fallback for testing.
- */
-function getHostService<T>(name: string): T | null {
-  if (typeof __PLUGIN_CONTEXT__ !== "undefined") {
-    return __PLUGIN_CONTEXT__.GetService(name) as T | null;
-  }
-  return null;
+function subscribeSignal(signal: SignalLike | undefined, callback: () => void): void {
+  if (signal === undefined) return;
+  if (typeof signal.subscribe === "function") signal.subscribe(callback);
+  else if (typeof signal.on === "function") signal.on(callback);
 }
 
-/**
- * Initialize the plugin. Called by the OpenCode Desktop host.
- */
-export function init(ctx: PluginContext): void {
-  // Store context for later use
-  globalThis.__PLUGIN_CONTEXT__ = ctx;
-
-  // Initialize model adapter
-  const modelsService = ctx.GetService("Models") as ModelsService | null;
-  if (modelsService) {
-    modelAdapter = new ModelAdapter({
-      List: async () => modelsService.List(),
-      Complete: async (opts) => {
-        // Use the host's completion endpoint
-        const completionService = ctx.GetService("Completion");
-        if (!completionService) {
-          throw new Error("Host completion service not available");
-        }
-        return completionService.Complete(opts);
-      },
-    });
+function safe<T>(fn: () => T): T | undefined {
+  try {
+    return fn();
+  } catch {
+    return undefined;
   }
-
-  // Register the composer pill (button above the input)
-  ctx.AddComposerPill({
-    id: "prompt-optimizer",
-    order: 10,
-    show(props: ComposerPillProps): ComposerPillView {
-      return {
-        label: "Optimize Prompt",
-        icon: "✨",
-        tone: "primary",
-        title: "Optimize your prompt with AI",
-      };
-    },
-    run(props: ComposerPillProps): void {
-      void handleOptimize(props);
-    },
-  });
-
-  // Register the command (also accessible from command palette)
-  ctx.AddCommand({
-    id: "optimize-prompt",
-    title: "Optimize Prompt",
-    description: "Rewrite the current draft into a structured prompt",
-    group: "AI",
-    run(): void {
-      const composerService = ctx.GetService("Composer") as ComposerService | null;
-      if (!composerService) {
-        console.error("[prompt-optimizer] Composer service not available");
-        return;
-      }
-      const directory = composerService.Directory();
-      void handleOptimize({ sessionId: "", directory });
-    },
-  });
 }
 
-/**
- * Main optimization handler.
- */
-async function handleOptimize(props: ComposerPillProps): Promise<void> {
-  const composerService = getHostService<ComposerService>("Composer");
-  if (!composerService) {
-    console.error("[prompt-optimizer] Composer service not available");
+export default plugin.defineWindow((ctx) => {
+  const composer = ctx.GetService<ComposerService>("Composer");
+  const models = ctx.GetService<ModelsService>("Models");
+  const server = ctx.GetService<ServerService>("Server");
+
+  if (composer === undefined) {
+    console.error("[prompt-optimizer] Composer service is not available");
     return;
   }
 
-  const originalText = composerService.Text();
-  if (!originalText.trim()) {
-    return; // Empty draft — do nothing
-  }
+  const directory = (): string | undefined => safe(() => composer.Directory());
 
-  // Create operation and update state
-  const op = createOperation(originalText);
-  latestOpId = op.id;
+  const adapter = new ModelAdapter({
+    catalog: {
+      List: () => (models === undefined ? [] : models.List()),
+    },
+    completion: {
+      complete: (request) =>
+        completeViaHostServer(
+          { server, directory: directory() },
+          {
+            providerId: request.model.providerId,
+            modelId: request.model.modelId,
+            prompt: request.prompt,
+            directory: request.directory,
+            signal: request.signal,
+          },
+        ),
+    },
+  });
 
-  try {
-    // Collect project context
-    const mentionedFiles = extractMentionsFromDraft(originalText);
-    const context = await collectContext(props.directory, mentionedFiles);
-    const contextBlock = formatContext(context);
+  const controller = new GuiController({
+    getComposerText: () => safe(() => composer.Text()) ?? "",
+    setComposerText: (text) => {
+      try {
+        composer.SetText(text);
+      } catch (err) {
+        console.error("[prompt-optimizer] failed to write composer text", err);
+      }
+    },
+    runOptimization: async (draft, signal) => {
+      // Refresh the model selection from the composer on every run:
+      // Composer.Model() takes precedence over any explicit selection.
+      adapter.setComposerModel(safe(() => composer.Model()) ?? null);
 
-    // Build the optimization request
-    const request = buildOptimizationRequest(originalText, contextBlock || undefined);
+      const mentions = extractMentions(draft);
+      const dir = directory();
+      const context =
+        dir !== undefined
+          ? await collectContext(dir, mentions)
+          : undefined;
+      const contextBlock = context !== undefined ? formatContext(context) : "";
+      const request = buildOptimizationRequest(draft, contextBlock);
+      return adapter.optimize(request, { signal, directory: dir });
+    },
+  });
 
-    // Get the optimized prompt from the model
-    if (!modelAdapter) {
-      throw new Error("Model adapter not initialized");
-    }
+  // Treat user edits and submissions during a run as stale/cancel signals
+  // so late responses never overwrite the composer.
+  subscribeSignal(composer.TextChanged, () => controller.onComposerTextChanged());
+  subscribeSignal(composer.Submitted, () => controller.onSubmitted());
 
-    const result = await modelAdapter.optimize(
-      "You are a prompt optimization assistant. Rewrite the user's draft into a clear, structured prompt.",
-      request,
-    );
+  ctx.AddComposerPill({
+    id: "prompt-optimizer",
+    order: 10,
+    show: () => {
+      const status = controller.getStatus();
+      const rows = [
+        {
+          id: "optimize",
+          label: "Optimize",
+          detail: "Rewrite the draft into a structured prompt",
+          run: () => {
+            controller.start();
+          },
+        },
+      ];
+      if (status === "running") {
+        rows.push({
+          id: "cancel",
+          label: "Cancel",
+          detail: "Stop the running optimization",
+          run: () => {
+            controller.cancel();
+          },
+        });
+      }
+      if (controller.canUndo()) {
+        rows.push({
+          id: "undo",
+          label: "Undo",
+          detail: "Restore the original draft",
+          run: () => {
+            controller.undo();
+          },
+        });
+      }
+      return {
+        label: controller.getStatusLabel(),
+        icon: "✨",
+        tone: status === "running" ? "primary" : status === "failed" ? "danger" : undefined,
+        title: "Optimize the composer draft into a structured prompt",
+        rows,
+      };
+    },
+  });
 
-    if (!result.ok || !result.text) {
-      throw new Error(result.error ?? "Model returned empty response");
-    }
-
-    // Check if this operation is still the latest
-    if (!isLatestOperation(op.id, latestOpId)) {
-      return; // Stale operation — discard
-    }
-
-    // Mark as succeeded and push to undo stack
-    const succeeded = transition(op, "succeeded");
-    if (succeeded) {
-      undoStack.push(succeeded);
-    }
-
-    // Write back the optimized text
-    composerService.SetText(result.text);
-
-  } catch (err) {
-    // Mark as failed
-    const message = err instanceof Error ? err.message : String(err);
-    transition(op, "failed", message);
-    console.error("[prompt-optimizer] Optimization failed:", message);
-  }
-}
-
-/**
- * Extract @-mentioned files from the draft.
- */
-function extractMentionsFromDraft(draft: string): string[] {
-  const regex = /@([\w./_-]+)/g;
-  const mentions = new Set<string>();
-  let match: RegExpExecArray | null;
-  while ((match = regex.exec(draft)) !== null) {
-    mentions.add(match[1]);
-  }
-  return [...mentions];
-}
-
-/**
- * Undo the last optimization.
- */
-export function undoOptimization(): string | null {
-  return undoStack.pop();
-}
-
-// Auto-init when loaded by the host
-if (typeof __PLUGIN_CONTEXT__ !== "undefined") {
-  init(__PLUGIN_CONTEXT__);
-}
+  ctx.AddCommand({
+    id: "prompt-optimizer.optimize",
+    title: "Optimize Prompt",
+    description: "Rewrite the composer draft into a structured prompt",
+    group: "Prompt Optimizer",
+    run: () => {
+      controller.start();
+    },
+  });
+  ctx.AddCommand({
+    id: "prompt-optimizer.cancel",
+    title: "Cancel Optimization",
+    description: "Cancel the running optimization",
+    group: "Prompt Optimizer",
+    run: () => {
+      controller.cancel();
+    },
+  });
+  ctx.AddCommand({
+    id: "prompt-optimizer.undo",
+    title: "Undo Optimization",
+    description: "Restore the original draft text",
+    group: "Prompt Optimizer",
+    run: () => {
+      controller.undo();
+    },
+  });
+});

@@ -4,7 +4,7 @@
 
 - [x] 1.1 建立项目 README.md、doc/ 目录说明与版本管理约定（v1.0.0），并验证 `git status` 显示 `.notes/` 被忽略、公开文档位于 `doc/`
 - [x] 1.2 创建 `gui/` 插件目录骨架与 `package.json`（仅声明开发脚本与测试命令，不引入运行时依赖），验证 `node --test` 可运行
-- [ ] 1.3 使用 `gitnexus`、`serena`、`openviking` 为项目建立代码索引，验证三条命令均能输出索引状态或初始化结果
+- [x] 1.3 使用 `gitnexus`、`serena`、`openviking` 为项目建立代码索引，验证三条命令均能输出索引状态或初始化结果
 - [ ] 1.4 核对本机 Desktop 2.6.5 的实际 contract 版本与 `opencode-desktop --plugin-index` 输出，把结论写入 `.notes/decisions/ADR-001-gui-plugin-runtime.md` 的核对记录
 
 ## 2. 核心纯逻辑与单元测试

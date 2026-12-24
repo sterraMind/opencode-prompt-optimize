@@ -1,4 +1,4 @@
-# OpenCode Desktop GUI plugin manifest — contract 1.22 (flat keys).
+# OpenCode Desktop GUI plugin manifest - contract 1.22 (flat keys).
 #
 # capabilities: "server-write" is required for the two POST calls the plugin
 # makes through Server.RequestAsync (create isolated session, send prompt).

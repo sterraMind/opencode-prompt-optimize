@@ -1,0 +1,18 @@
+# Internal research, design process, decision records (not for publication)
+.notes/
+
+# Dependencies and build output
+node_modules/
+dist/
+*.tsbuildinfo
+
+# Local runtime / editor state
+.DS_Store
+Thumbs.db
+*.log
+.env
+.env.*
+!.env.example
+
+# Temporary files
+.tmp-run/

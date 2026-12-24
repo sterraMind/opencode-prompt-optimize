@@ -1,0 +1,22 @@
+# OpenCode Desktop GUI Plugin Manifest
+# Contract version matches the plugin API reference (dev branch).
+
+[id]
+name = "opencode-prompt-optimizer"
+version = "1.0.0"
+contract = "1.22"
+
+[entry]
+file = "init.ts"
+
+[capabilities]
+# Read composer text and current session directory
+composer-read = true
+# Write optimized text back to the composer
+composer-write = true
+# List available models for the user to pick from
+models-read = true
+# No network calls outside the host's configured model channel
+network = false
+# No file system writes
+server-write = false

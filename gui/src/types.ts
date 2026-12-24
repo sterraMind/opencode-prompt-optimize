@@ -1,0 +1,99 @@
+/**
+ * Shared type definitions for the prompt optimizer plugin.
+ */
+
+/** Structured output from the prompt optimization system prompt. */
+export interface OptimizedPrompt {
+  /** The user's goal or intent. */
+  goal: string;
+  /** Constraints the user stated or implied. */
+  constraints: string[];
+  /** What the model should deliver. */
+  deliverables: string[];
+  /** How to verify the output meets the requirement. */
+  acceptanceCriteria: string[];
+  /** Items that need user confirmation before proceeding. */
+  openQuestions: string[];
+}
+
+/** State of an optimization operation. */
+export type OptimizerState =
+  | "idle"
+  | "running"
+  | "succeeded"
+  | "failed"
+  | "cancelled";
+
+/** A single optimization operation tracked by the state machine. */
+export interface Operation {
+  /** Unique operation identifier. */
+  id: string;
+  /** Current state. */
+  state: OptimizerState;
+  /** The original composer text before optimization. */
+  originalText: string;
+  /** Timestamp when the operation started. */
+  startedAt: number;
+  /** Error message if the operation failed. */
+  error?: string;
+}
+
+/** Result of a model optimization call. */
+export interface OptimizationResult {
+  /** Whether the call succeeded. */
+  ok: boolean;
+  /** The optimized prompt text (present on success). */
+  text?: string;
+  /** Parsed structured output (present on success). */
+  structured?: OptimizedPrompt;
+  /** Error message (present on failure). */
+  error?: string;
+}
+
+/** Context collected from the project for inclusion in the optimization prompt. */
+export interface ProjectContext {
+  /** Content of AGENTS.md if present. */
+  agentsMd?: string;
+  /** Content of README files. */
+  readmes: Record<string, string>;
+  /** Top-level directory listing. */
+  topLevelEntries: string[];
+  /** Files explicitly mentioned with @ in the draft. */
+  mentionedFiles: Record<string, string>;
+}
+
+/** Configuration for the context collector. */
+export interface ContextConfig {
+  /** Whether to read project context files. Default: true. */
+  enabled: boolean;
+  /** Maximum total characters for context. Default: 8000. */
+  maxChars: number;
+  /** Whether to include @-mentioned files. Default: true. */
+  includeMentions: boolean;
+}
+
+/** Default context configuration. */
+export const DEFAULT_CONTEXT_CONFIG: ContextConfig = {
+  enabled: true,
+  maxChars: 8000,
+  includeMentions: true,
+};
+
+/** Files and patterns excluded from context collection. */
+export const EXCLUDED_PATTERNS: RegExp[] = [
+  /\.env/i,
+  /\.git\//,
+  /key/i,
+  /secret/i,
+  /credential/i,
+  /password/i,
+  /token/i,
+  /auth/i,
+];
+
+/** Model entry from the host's Models service. */
+export interface ModelEntry {
+  id: string;
+  providerId: string;
+  label?: string;
+}

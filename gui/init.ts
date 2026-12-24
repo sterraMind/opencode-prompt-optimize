@@ -180,8 +180,8 @@ export default plugin.defineWindow((ctx) => {
       }
       return {
         label: controller.getStatusLabel(),
-        icon: "✨",
-        tone: status === "running" ? "primary" : status === "failed" ? "danger" : undefined,
+        icon: "sparkles",
+        tone: status === "running" ? "accent" : status === "failed" ? "danger" : undefined,
         title: "Optimize the composer draft into a structured prompt",
         rows,
       };

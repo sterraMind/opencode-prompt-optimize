@@ -26,12 +26,15 @@ declare module "@opencode/plugin" {
     Show?(spec: { title: string; description?: string }): void;
   }
 
+  /** Contract 1.22 Tone values. */
+  export type Tone = "success" | "warning" | "danger" | "accent";
+
   /** One clickable row inside a composer pill menu. */
   export interface ComposerPillRow {
     id: string;
     label: string;
     icon?: string;
-    tone?: string;
+    tone?: Tone;
     detail?: string;
     run?(): void;
   }
@@ -40,7 +43,7 @@ declare module "@opencode/plugin" {
   export interface ComposerPillView {
     label: string;
     icon?: string;
-    tone?: string;
+    tone?: Tone;
     title?: string;
     /** When present (and renderMenu is absent), clicking the pill opens the rows as a menu. */
     rows?: ComposerPillRow[];

@@ -5,7 +5,7 @@
 - [x] 1.1 建立项目 README.md、doc/ 目录说明与版本管理约定（v1.0.0），并验证 `git status` 显示 `.notes/` 被忽略、公开文档位于 `doc/`
 - [x] 1.2 创建 `gui/` 插件目录骨架与 `package.json`（仅声明开发脚本与测试命令，不引入运行时依赖），验证 `node --test` 可运行
 - [x] 1.3 使用 `gitnexus`、`serena`、`openviking` 为项目建立代码索引，验证三条命令均能输出索引状态或初始化结果
-- [ ] 1.4 核对本机 Desktop 2.6.5 的实际 contract 版本与 `opencode-desktop --plugin-index` 输出，把结论写入 `.notes/decisions/ADR-001-gui-plugin-runtime.md` 的核对记录
+- [x] 1.4 核对本机 Desktop 2.6.5 的实际 contract 版本与 `opencode-desktop --plugin-index` 输出，把结论写入 `.notes/decisions/ADR-001-gui-plugin-runtime.md` 的核对记录
 
 ## 2. 核心纯逻辑与单元测试
 
@@ -16,8 +16,8 @@
 
 ## 3. 模型适配器与配置契约
 
-- [ ] 3.1 按本机 Desktop 契约确认已配置模型的文本生成通道，实现单一模型适配器，复用宿主连接且不读取或保存密钥；用单元测试验证适配层不接触凭据文件、不写本地草稿日志
-- [ ] 3.2 实现模型可用性校验与用户选择逻辑，优先使用用户选定模型，模型目录为空或调用失败时返回明确错误；用单元测试验证无模型、模型不可用、调用超时三类错误路径
+- [x] 3.1 按本机 Desktop 契约确认已配置模型的文本生成通道，实现单一模型适配器，复用宿主连接且不读取或保存密钥；用单元测试验证适配层不接触凭据文件、不写本地草稿日志
+- [x] 3.2 实现模型可用性校验与用户选择逻辑，优先使用用户选定模型，模型目录为空或调用失败时返回明确错误；用单元测试验证无模型、模型不可用、调用超时三类错误路径
 - [x] 3.3 编写 `doc/configuration.md`（v1.0.0）说明插件选项、上下文开关、模型选择与最小权限，验证文档中每项配置名与代码一致
 
 ## 4. GUI 插件入口
@@ -29,9 +29,9 @@
 
 ## 5. 集成验收与回归
 
-- [ ] 5.1 按规格逐条执行验收清单：按钮与命令入口、空草稿、模型选择与失败、结构化输出、上下文授权、撤销、权限清单；把结果写入 `.notes/design/acceptance-report.md`
-- [ ] 5.2 编写公开文档 `doc/competitive-analysis.md`（v1.0.0），汇总竞品交互、用户需求证据与差异方向，并附可核验链接；验证所有链接与 `.notes/research/market-research.md` 一致
-- [ ] 5.3 运行 `node --test` 全量回归与 `openspec validate add-composer-prompt-optimization --strict`，验证测试全部通过且规格校验无错误
+- [x] 5.1 按规格逐条执行验收清单：按钮与命令入口、空草稿、模型选择与失败、结构化输出、上下文授权、撤销、权限清单；把结果写入 `.notes/design/acceptance-report.md`（人工界面项在报告中列为待确认）
+- [x] 5.2 编写公开文档 `doc/competitive-analysis.md`（v1.0.0），汇总竞品交互、用户需求证据与差异方向，并附可核验链接；验证所有链接与 `.notes/research/market-research.md` 一致
+- [x] 5.3 运行 `node --test` 全量回归与 `openspec validate add-composer-prompt-optimization --strict`，验证测试全部通过且规格校验无错误
 - [ ] 5.4 按功能点完成约定式 git 提交，验证 `git log --oneline` 每条提交对应一个原子功能且不含 `.notes/` 私密调研文件
 
 ## Workflow follow-up

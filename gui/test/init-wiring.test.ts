@@ -1,0 +1,150 @@
+/**
+ * Wiring tests for the GUI signal attachment (contract 1.22).
+ *
+ * `gui/init.ts` cannot be imported here because it imports the host-supplied
+ * `@opencode/plugin` module at runtime. Instead these tests cover
+ * `attachSignal` from `src/host-signals.ts` — the exact function init.ts
+ * uses to wire `Composer.TextChanged` / `Composer.Submitted` — plus a
+ * source-level assertion that init.ts routes its signals through it.
+ */
+
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { attachSignal } from "../src/host-signals.ts";
+
+describe("attachSignal (contract 1.22 Signal wiring)", () => {
+  it("uses .Connect when available (contract 1.22 Signal)", () => {
+    const attached: Array<(...args: unknown[]) => void> = [];
+    let disconnects = 0;
+    const signal = {
+      Connect(callback: (...args: unknown[]) => void) {
+        attached.push(callback);
+        return { Disconnect: () => disconnects++ };
+      },
+    };
+    const listener = () => {};
+    const detach = attachSignal(signal, listener);
+
+    assert.equal(attached.length, 1);
+    assert.equal(attached[0], listener);
+    detach();
+    assert.equal(disconnects, 1, "detach must call Connection.Disconnect");
+  });
+
+  it("prefers .Connect over .subscribe/.on when several exist", () => {
+    const calls: string[] = [];
+    const signal = {
+      Connect(callback: () => void) {
+        calls.push("connect");
+        callback();
+      },
+      subscribe() {
+        calls.push("subscribe");
+      },
+      on() {
+        calls.push("on");
+      },
+    };
+    attachSignal(signal, () => {});
+    assert.deepEqual(calls, ["connect"], "only .Connect may be used");
+  });
+
+  it("falls back to .subscribe when .Connect is missing", () => {
+    let attached: (() => void) | null = null;
+    const detach = attachSignal(
+      {
+        subscribe(callback: () => void) {
+          attached = callback;
+        },
+      },
+      () => {},
+    );
+    assert.equal(typeof attached, "function");
+    // No Connection object returned -> detach is a harmless no-op.
+    assert.doesNotThrow(() => detach());
+  });
+
+  it("falls back to .on when .Connect and .subscribe are missing", () => {
+    let attached: (() => void) | null = null;
+    attachSignal(
+      {
+        on(callback: () => void) {
+          attached = callback;
+        },
+      },
+      () => {},
+    );
+    assert.equal(typeof attached, "function");
+  });
+
+  it("tolerates null/undefined signals and unknown shapes", () => {
+    assert.doesNotThrow(() => attachSignal(null, () => {})());
+    assert.doesNotThrow(() => attachSignal(undefined, () => {})());
+    assert.doesNotThrow(() => attachSignal({}, () => {})());
+  });
+
+  it("invokes the fired callback with the signal arguments", () => {
+    let attached: ((...args: unknown[]) => void) | null = null;
+    attachSignal(
+      {
+        Connect(callback: (...args: unknown[]) => void) {
+          attached = callback;
+          return undefined;
+        },
+      },
+      (text: string) => {
+        assert.equal(text, "hello");
+      },
+    );
+    attached?.("hello");
+  });
+});
+
+describe("init.ts signal wiring (source inspection)", () => {
+  const initSource = readFileSync(
+    fileURLToPath(new URL("../init.ts", import.meta.url)),
+    "utf8",
+  );
+
+  it("wires Composer.TextChanged and Composer.Submitted through attachSignal", () => {
+    assert.match(
+      initSource,
+      /attachSignal\(composer\.TextChanged,\s*\(\)\s*=>\s*controller\.onComposerTextChanged\(\)\)/,
+      "Composer.TextChanged must be wired via attachSignal to onComposerTextChanged",
+    );
+    assert.match(
+      initSource,
+      /attachSignal\(composer\.Submitted,\s*\(\)\s*=>\s*controller\.onSubmitted\(\)\)/,
+      "Composer.Submitted must be wired via attachSignal to onSubmitted",
+    );
+  });
+
+  it("no longer probes for .subscribe/.on directly in init.ts", () => {
+    assert.ok(
+      !/subscribeSignal/.test(initSource),
+      "the old subscribeSignal helper must be gone",
+    );
+    assert.ok(
+      !/signal\.subscribe/.test(initSource),
+      "init.ts must not probe .subscribe itself; host-signals.ts owns the fallbacks",
+    );
+  });
+
+  it("hides the pill when Composer.Active() is false", () => {
+    assert.match(
+      initSource,
+      /composer\.Active\(\)\s*===\s*false/,
+      "show() must return null when Composer.Active() is false",
+    );
+  });
+
+  it("shows Toast.Error on failure and on empty-draft start", () => {
+    assert.match(initSource, /toastError\("Optimization failed",\s*result\.error\)/);
+    assert.match(
+      initSource,
+      /toastError\("Empty draft",\s*"Please enter a draft before optimizing"\)/,
+    );
+  });
+});

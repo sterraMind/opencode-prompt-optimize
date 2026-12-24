@@ -8,6 +8,24 @@
  */
 
 declare module "@opencode/plugin" {
+  /** Connection handle returned by Signal.Connect. */
+  export interface Connection {
+    Disconnect?(): void;
+  }
+
+  /** Signal from contract 1.22: use `.Connect(callback)`. */
+  export interface Signal<TArgs extends unknown[] = []> {
+    Connect(callback: (...args: TArgs) => void): Connection;
+    Once(callback: (...args: TArgs) => void): Connection;
+    Wait(): Promise<TArgs>;
+  }
+
+  /** Host "Toast" service (contract 1.22, optional). */
+  export interface ToastService {
+    Error(title: string, description?: string): void;
+    Show?(spec: { title: string; description?: string }): void;
+  }
+
   /** One clickable row inside a composer pill menu. */
   export interface ComposerPillRow {
     id: string;

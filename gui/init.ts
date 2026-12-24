@@ -14,41 +14,33 @@
  */
 
 import plugin from "@opencode/plugin";
+import type { ToastService } from "@opencode/plugin";
 import { ModelAdapter } from "./src/model-adapter.ts";
 import {
   completeViaHostServer,
   type ServerService,
 } from "./src/host-completion.ts";
+import { attachSignal, type HostSignal } from "./src/host-signals.ts";
 import { GuiController } from "./src/gui-controller.ts";
 import { buildOptimizationRequest, extractMentions } from "./src/prompt-assembler.ts";
 import { collectContext, formatContext } from "./src/context-collector.ts";
-
-/** Signal shape used by the composer service (contract 1.22). */
-interface SignalLike {
-  subscribe?(callback: () => void): void;
-  on?(callback: () => void): void;
-}
 
 /** Host "Composer" service surface used by this plugin. */
 interface ComposerService {
   Text(): string;
   SetText(text: string): void;
   Directory(): string;
+  /** Present since contract 1.5; when false the pill should hide itself. */
+  Active?(): boolean;
   Model(): { providerId: string; modelId: string } | null;
-  TextChanged?: SignalLike;
-  Submitted?: SignalLike;
+  TextChanged?: HostSignal;
+  Submitted?: HostSignal;
   Focus?(): void;
 }
 
 /** Host "Models" service surface used by this plugin. */
 interface ModelsService {
   List(): Array<{ id: string; providerId: string; label?: string }>;
-}
-
-function subscribeSignal(signal: SignalLike | undefined, callback: () => void): void {
-  if (signal === undefined) return;
-  if (typeof signal.subscribe === "function") signal.subscribe(callback);
-  else if (typeof signal.on === "function") signal.on(callback);
 }
 
 function safe<T>(fn: () => T): T | undefined {
@@ -70,6 +62,16 @@ export default plugin.defineWindow((ctx) => {
   }
 
   const directory = (): string | undefined => safe(() => composer.Directory());
+
+  // Toast service is optional: older hosts may not expose it.
+  const toast = ctx.GetService<ToastService>("Toast");
+  const toastError = (title: string, description?: string): void => {
+    try {
+      toast?.Error(title, description);
+    } catch {
+      // Never break the optimization flow because a toast failed.
+    }
+  };
 
   const adapter = new ModelAdapter({
     catalog: {
@@ -112,19 +114,39 @@ export default plugin.defineWindow((ctx) => {
           : undefined;
       const contextBlock = context !== undefined ? formatContext(context) : "";
       const request = buildOptimizationRequest(draft, contextBlock);
-      return adapter.optimize(request, { signal, directory: dir });
+      const result = await adapter.optimize(request, { signal, directory: dir });
+      if (!result.ok && controller.getStatus() !== "cancelled") {
+        toastError("Optimization failed", result.error);
+      }
+      return result;
     },
   });
 
+  /** Start an optimization, or explain why it cannot start. */
+  const startOptimization = (): void => {
+    if (controller.start()) return;
+    // start() returned false: either one is already running or the draft
+    // is empty. Only the empty-draft case gets a toast.
+    if (controller.getStatus() !== "running") {
+      toastError("Empty draft", "Please enter a draft before optimizing");
+    }
+  };
+
   // Treat user edits and submissions during a run as stale/cancel signals
-  // so late responses never overwrite the composer.
-  subscribeSignal(composer.TextChanged, () => controller.onComposerTextChanged());
-  subscribeSignal(composer.Submitted, () => controller.onSubmitted());
+  // so late responses never overwrite the composer. Contract 1.22 signals
+  // attach via `.Connect` (see src/host-signals.ts).
+  attachSignal(composer.TextChanged, () => controller.onComposerTextChanged());
+  attachSignal(composer.Submitted, () => controller.onSubmitted());
 
   ctx.AddComposerPill({
     id: "prompt-optimizer",
     order: 10,
     show: () => {
+      // Hide the pill when there is no active composer (contract 1.22
+      // Composer.Active(), available since 1.5).
+      if (typeof composer.Active === "function" && composer.Active() === false) {
+        return null;
+      }
       const status = controller.getStatus();
       const rows = [
         {
@@ -132,7 +154,7 @@ export default plugin.defineWindow((ctx) => {
           label: "Optimize",
           detail: "Rewrite the draft into a structured prompt",
           run: () => {
-            controller.start();
+            startOptimization();
           },
         },
       ];
@@ -172,7 +194,7 @@ export default plugin.defineWindow((ctx) => {
     description: "Rewrite the composer draft into a structured prompt",
     group: "Prompt Optimizer",
     run: () => {
-      controller.start();
+      startOptimization();
     },
   });
   ctx.AddCommand({

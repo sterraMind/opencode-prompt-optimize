@@ -14,6 +14,6 @@
     "isolatedModules": true,
     "allowImportingTsExtensions": true
   },
-  "include": ["gui/src/**/*.ts", "gui/init.ts"],
+  "include": ["gui/src/**/*.ts", "gui/init.ts", "gui/index.ts"],
   "exclude": ["node_modules", "dist", "gui/test"]
 }

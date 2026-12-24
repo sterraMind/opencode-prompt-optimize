@@ -5,76 +5,81 @@
 
 ## 概述
 
-OpenCode Prompt Optimizer 是 OpenCode Desktop 的 GUI 插件，提供输入框提示词优化功能。插件使用最小权限原则，仅请求必要的读取和写入能力。
+OpenCode Prompt Optimizer 是 OpenCode Desktop 的 GUI 插件（插件契约 1.22），提供输入框提示词优化功能。插件只在清单中声明一项能力 `server-write`，用于向本地 OpenCode 服务器发送优化请求（在隔离会话中运行）；不请求外部网络、密钥或文件系统写入权限，也不会读取或存储任何凭据。
 
 ## 系统要求
 
-- OpenCode Desktop 2.6.5 或更高版本
+- OpenCode Desktop 2.6.5 或更高版本（插件契约 1.22）
 - Node.js 18+（开发测试用）
 - TypeScript 5.7+（开发用）
 
 ## 临时试运行
 
-开发阶段使用 `--plugin-dir` 参数临时加载插件：
+开发阶段使用命令行参数临时加载插件：
 
 ```bash
+# 从指定目录加载插件（每次启动重新加载）
 opencode-desktop --plugin-dir /absolute/path/to/gui
+
+# 输出当前已加载的插件索引
+opencode-desktop --plugin-index
+
+# 启用插件热重载（改动 gui/ 下的文件后自动重新加载）
+opencode-desktop --plugin-hot
 ```
 
 **注意**：
-- 使用绝对路径
-- 每次启动都会重新加载插件
-- 适合开发和测试，不适合日常使用
+- `--plugin-dir` 使用绝对路径
+- Windows 上，通过 GUI 方式启动的 Desktop 进程，`--plugin-index` 的结果可能不会打印到终端 stdout；请改用 Settings → Extensions → Plugins 界面查看插件列表来验证
+- 命令行参数适合开发和测试，不适合日常使用
 
 ## 正式安装
 
 ### 1. 登记插件
 
-编辑 OpenCode 配置文件 `~/.config/opencode/opencode.json`：
+编辑 OpenCode 配置文件 `~/.config/opencode/opencode.json`，把插件目录的绝对路径加入 `plugins` 数组：
 
 ```json
 {
-  "plugins": {
-    "prompt-optimizer": {
-      "path": "/absolute/path/to/gui"
-    }
-  }
+  "plugins": [
+    "/absolute/path/to/gui"
+  ]
 }
 ```
 
-**Windows 用户**：配置路径为 `%USERPROFILE%\.config\opencode\opencode.json`
+`plugins` 是字符串数组，每一项是一个插件目录路径，不是 `{ "名称": { "path": ... } }` 这样的对象。
+
+**Windows 用户**：配置文件路径为 `%USERPROFILE%\.config\opencode\opencode.json`。
 
 ### 2. 重启 Desktop
 
 关闭并重启 OpenCode Desktop，插件将自动加载。
 
-### 3. 审批能力清单
+### 3. 能力声明
 
-首次加载时，Desktop 会显示权限请求弹窗：
+插件清单 `gui/plugin.toml` 只声明一项能力：
 
-| 能力 | 说明 | 必需 |
-|------|------|------|
-| 读取输入框文本 | 获取待优化的草稿 | 是 |
-| 写入输入框 | 写回优化结果 | 是 |
-| 读取模型列表 | 显示可用模型 | 是 |
+```toml
+capabilities = ["server-write"]
+```
 
-点击"允许"完成安装。
+原因：优化请求通过 `Server.RequestAsync` 以 POST 方式发给本地 OpenCode 服务器——先创建一个名为 "Prompt Optimizer" 的隔离会话，再向该隔离会话发送提示词并轮询结果。按契约 1.22，非 GET/HEAD 请求需要 `server-write` 能力；读取输入框文本、读取模型列表和 GET 轮询都不需要能力声明。契约 1.22 没有交互式的逐能力授权弹窗，能力以清单声明为准；插件不声明 `network`、`secrets`、`workspace-write` 等权限。
 
 ## 验证安装
 
 ### 检查插件列表
 
-```bash
-opencode-desktop --plugin-index
-```
+打开 Settings → Extensions → Plugins，确认 `opencode-prompt-optimizer` 出现在列表中且处于启用状态。
 
-应看到 `opencode-prompt-optimizer` 出现在列表中。
+也可以在终端运行 `opencode-desktop --plugin-index` 查看插件索引，但如前所述，Windows 上 GUI 启动的进程可能不会把结果输出到 stdout，请以 Settings 界面为准。
 
 ### 检查功能
 
-1. 在任意会话中输入框上方应出现"✨ Optimize Prompt"按钮
-2. 点击按钮后，输入框内容将被替换为结构化提示词
-3. 按 `Ctrl+Z` 或点击撤销按钮可恢复原始文本
+1. 在任意会话中，输入框上方出现 "✨" 按钮
+2. 点击按钮弹出菜单，选择 "Optimize" 后，当前草稿被发送到模型优化
+3. 优化完成后，输入框内容替换为结构化提示词；菜单中出现 "Undo"，可恢复原始草稿
+4. 优化进行中时菜单中有 "Cancel"；也可以直接编辑草稿或提交提示词，插件会检测到输入框变化并丢弃本次优化结果，不会覆盖你的输入
+5. 命令面板中还有 "Optimize Prompt"、"Cancel Optimization"、"Undo Optimization" 三个命令
 
 ## 配置
 
@@ -96,16 +101,16 @@ export const DEFAULT_CONTEXT_CONFIG: ContextConfig = {
 
 1. 打开 Settings → Extensions → Plugins
 2. 找到 "Prompt Optimizer"
-3. 关闭开关
+3. 关闭开关（或选择卸载）
 4. 重启 Desktop
 
 ### 方法 2：从配置中移除
 
-编辑 `~/.config/opencode/opencode.json`，删除插件条目：
+编辑 `~/.config/opencode/opencode.json`，从 `plugins` 数组中删除对应路径：
 
 ```json
 {
-  "plugins": {}
+  "plugins": []
 }
 ```
 
@@ -116,33 +121,31 @@ export const DEFAULT_CONTEXT_CONFIG: ContextConfig = {
 ### 插件未出现
 
 - 确认 Desktop 版本 ≥ 2.6.5
-- 检查配置文件路径是否正确
+- 确认配置文件路径正确，`plugins` 数组中的路径是绝对路径且指向包含 `plugin.toml` 的目录
+- 确认 `plugin.toml` 为扁平键值格式（`id`、`entry`、`capabilities` 等直接作为顶层键，不是 `[id]` 表）
+- 确认 `init.ts` 使用 `plugin.defineWindow` 注册（契约 1.22 的入口形式），默认导出而不是 `init` 函数
 - 查看 Desktop 日志（Help → Toggle Developer Tools → Console）
-- 确认 `plugin.toml` 语法正确
 
 ### 模型不可用
 
-- 确认 Desktop 已配置模型（Settings → Models）
-- 在插件 UI 中重新选择模型
-- 检查模型提供商的 API 密钥是否有效
+- 确认 Desktop 已配置模型（Settings → Models）。未配置时插件提示 "No models available. Configure models in OpenCode settings."
+- 输入框当前选中的模型被移除时，插件提示 "Model ... is no longer available."，在输入框换一个模型后重试
+- 插件不读取也不保存 API 密钥，所有模型调用复用宿主已配置的连接
 
-### 优化结果不理想
+### 优化超时或失败
 
-- 检查是否提供了足够的上下文
-- 尝试调整 `maxChars` 参数
-- 选择更强的模型进行优化
+- 插件整体超时为 120 秒，超时后提示 "Model call timed out"，可重试
+- 检查本地 OpenCode 服务器状态与日志
+- 优化结果不理想时，尝试调整 `maxChars` 或换用更强的模型
 
 ## 卸载
 
-1. 按"回滚"章节移除配置
-2. 删除插件目录（可选）：
-   ```bash
-   rm -rf /absolute/path/to/gui
-   ```
+1. 按"回滚"章节移除配置并重启 Desktop
+2. 删除插件目录（建议移入回收站而不是直接永久删除）
 3. 重启 Desktop
 
 ## 版本历史
 
 | 版本 | 日期 | 变更 |
 |------|------|------|
-| 1.0.0 | 2026-12-24 | 初始版本，完整安装指南 |
+| 1.0.0 | 2026-12-24 | 初始版本；按插件契约 1.22 修正：`plugins` 数组登记、`server-write` 单项能力、`--plugin-dir/--plugin-index/--plugin-hot` 说明、`plugin.defineWindow` 入口 |

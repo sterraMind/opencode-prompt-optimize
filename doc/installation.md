@@ -124,6 +124,7 @@ export const DEFAULT_CONTEXT_CONFIG: ContextConfig = {
 - 确认配置文件路径正确，`plugins` 数组中的路径是绝对路径且指向包含 `plugin.toml` 的目录
 - 确认 `plugin.toml` 为扁平键值格式（`id`、`entry`、`capabilities` 等直接作为顶层键，不是 `[id]` 表）
 - 确认 `init.ts` 使用 `plugin.defineWindow` 注册（契约 1.22 的入口形式），默认导出而不是 `init` 函数
+- 确认插件目录总大小低于 16 MiB、文件数低于 512 个、单文件低于 2 MiB；Desktop 的 `read_files_checked` 只跳过点目录、`node_modules` 和 `target`，会把 `node_modules` 等依赖目录一并计入并因超限拒绝加载整份插件，因此 `pnpm` 的依赖目录、`package.json`、`pnpm-lock.yaml` 等开发工具必须放在插件目录之外（本项目的插件目录仅为 `gui/`，开发依赖与测试脚本在项目根目录）
 - 查看 Desktop 日志（Help → Toggle Developer Tools → Console）
 
 ### 模型不可用
@@ -149,3 +150,4 @@ export const DEFAULT_CONTEXT_CONFIG: ContextConfig = {
 | 版本 | 日期 | 变更 |
 |------|------|------|
 | 1.0.0 | 2026-12-24 | 初始版本；按插件契约 1.22 修正：`plugins` 数组登记、`server-write` 单项能力、`--plugin-dir/--plugin-index/--plugin-hot` 说明、`plugin.defineWindow` 入口 |
+| 1.0.1 | 2026-12-24 | 补充插件目录 16 MiB / 512 文件 / 2 MiB 单文件上限与依赖外置要求；开发依赖迁至项目根目录 |

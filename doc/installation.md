@@ -1,17 +1,21 @@
 # 安装指南
 
-**版本**: 1.0.0  
+**版本**: 1.0.2  
 **最后更新**: 2026-12-24
 
 ## 概述
 
-OpenCode Prompt Optimizer 是 OpenCode Desktop 的 GUI 插件（插件契约 1.22），提供输入框提示词优化功能。插件只在清单中声明一项能力 `server-write`，用于向本地 OpenCode 服务器发送优化请求（在隔离会话中运行）；不请求外部网络、密钥或文件系统写入权限，也不会读取或存储任何凭据。
+OpenCode Prompt Optimizer 是 OpenCode Desktop 的 GUI 插件（插件契约 1.22），提供输入框提示词优化功能。插件只在清单中声明一项能力 `server-write`，用于向本地 OpenCode 服务器发送优化请求（在隔离会话中运行）；不请求外部网络、密钥或文件系统写入权限，也不会读取或存储任何凭据。上下文收集通过宿主的 `Workspace` 服务只读完成，不使用 `node:fs`、`node:path` 等 Node 内置模块。
 
 ## 系统要求
 
 - OpenCode Desktop 2.6.5 或更高版本（插件契约 1.22）
 - Node.js 18+（开发测试用）
 - TypeScript 5.7+（开发用）
+
+## 构建入口
+
+Desktop 插件运行在受限的 PsychoScript 环境中，入口是 CommonJS 的 `gui/init.js`（`module.exports = plugin.defineWindow(...)`，只 `require("@opencode/plugin")`）。源码位于 `gui/init.ts` 与 `gui/src/`，在项目根目录执行 `pnpm build` 会用 esbuild 打包生成 `gui/init.js`；`gui/plugin.toml` 的 `entry` 指向 `init.js`。修改源码后必须重新执行 `pnpm build` 并重启 Desktop。
 
 ## 临时试运行
 
@@ -123,7 +127,7 @@ export const DEFAULT_CONTEXT_CONFIG: ContextConfig = {
 - 确认 Desktop 版本 ≥ 2.6.5
 - 确认配置文件路径正确，`plugins` 数组中的路径是绝对路径且指向包含 `plugin.toml` 的目录
 - 确认 `plugin.toml` 为扁平键值格式（`id`、`entry`、`capabilities` 等直接作为顶层键，不是 `[id]` 表）
-- 确认 `init.ts` 使用 `plugin.defineWindow` 注册（契约 1.22 的入口形式），默认导出而不是 `init` 函数
+- 确认 `plugin.toml` 的 `entry` 指向 `init.js`，且 `init.js` 是由 `pnpm build` 生成的 CommonJS 文件（仅 `require("@opencode/plugin")`，不含 `require("node:...")`）；Desktop 的沙箱不提供 `node:fs` 等 Node 内置模块
 - 确认插件目录总大小低于 16 MiB、文件数低于 512 个、单文件低于 2 MiB；Desktop 的 `read_files_checked` 只跳过点目录、`node_modules` 和 `target`，会把 `node_modules` 等依赖目录一并计入并因超限拒绝加载整份插件，因此 `pnpm` 的依赖目录、`package.json`、`pnpm-lock.yaml` 等开发工具必须放在插件目录之外（本项目的插件目录仅为 `gui/`，开发依赖与测试脚本在项目根目录）
 - 查看 Desktop 日志（Help → Toggle Developer Tools → Console）
 
@@ -151,3 +155,4 @@ export const DEFAULT_CONTEXT_CONFIG: ContextConfig = {
 |------|------|------|
 | 1.0.0 | 2026-12-24 | 初始版本；按插件契约 1.22 修正：`plugins` 数组登记、`server-write` 单项能力、`--plugin-dir/--plugin-index/--plugin-hot` 说明、`plugin.defineWindow` 入口 |
 | 1.0.1 | 2026-12-24 | 补充插件目录 16 MiB / 512 文件 / 2 MiB 单文件上限与依赖外置要求；开发依赖迁至项目根目录 |
+| 1.0.2 | 2026-12-24 | 上下文收集改用宿主 Workspace 服务，移除 `node:fs` 与 `node:path` 依赖；入口改为 esbuild 打包的 CommonJS `init.js`，新增 `pnpm build` |

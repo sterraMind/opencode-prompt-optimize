@@ -1,14 +1,23 @@
 /**
- * Context collector: reads project files with strict exclusion rules.
+ * Context collector: reads project files through the host Workspace service.
+ *
+ * Desktop GUI plugins run in a sandboxed JavaScript runtime that does not
+ * expose `node:fs` or `node:path`. All file access therefore goes through the
+ * host's Workspace service (ReadFileAsync, ListDirAsync, StatAsync).
  *
  * Only reads AGENTS.md, README*, top-level directory listing, and
  * explicitly mentioned files. Excludes .env*, keys, secrets, credentials.
  */
 
-import { readFile, readdir, stat } from "node:fs/promises";
-import { join, basename } from "node:path";
 import type { ProjectContext, ContextConfig } from "./types.ts";
 import { DEFAULT_CONTEXT_CONFIG, EXCLUDED_PATTERNS } from "./types.ts";
+
+/** The subset of the host "Workspace" service used by this module. */
+export interface WorkspaceFs {
+  ReadFileAsync(path: string): Promise<{ text?: string | null; error?: string | null }>;
+  ListDirAsync(path?: string): Promise<Array<{ name: string; path: string; isDir: boolean; size: number }>>;
+  StatAsync(path: string): Promise<{ exists: boolean; isDir: boolean; size: number }>;
+}
 
 /**
  * Check if a filename matches exclusion patterns.
@@ -23,14 +32,16 @@ export function isExcluded(filename: string): boolean {
  * @param projectDir - Absolute path to the project root.
  * @param mentionedFiles - File paths explicitly mentioned with @ in the draft.
  * @param config - Context configuration options.
- * @returns Collected context, truncated to the configured character limit.
+ * @param workspace - Host Workspace service. Without it no files are read.
+ * @returns Collected context, bounded by the configured character limit.
  */
 export async function collectContext(
   projectDir: string,
   mentionedFiles: string[] = [],
   config: ContextConfig = DEFAULT_CONTEXT_CONFIG,
+  workspace?: WorkspaceFs,
 ): Promise<ProjectContext> {
-  if (!config.enabled) {
+  if (!config.enabled || workspace === undefined) {
     return { readmes: {}, topLevelEntries: [], mentionedFiles: {} };
   }
 
@@ -43,28 +54,27 @@ export async function collectContext(
   let totalChars = 0;
 
   // Read AGENTS.md
-  const agentsPath = join(projectDir, "AGENTS.md");
-  const agentsContent = await safeReadFile(agentsPath);
+  const agentsPath = joinPath(projectDir, "AGENTS.md");
+  const agentsContent = await safeReadFile(workspace, agentsPath);
   if (agentsContent !== null && !isExcluded("AGENTS.md")) {
     context.agentsMd = agentsContent;
     totalChars += agentsContent.length;
   }
 
-  // Read README files
+  // List top-level entries and read README* files
   try {
-    const entries = await readdir(projectDir);
+    const entries = await workspace.ListDirAsync(projectDir);
     for (const entry of entries) {
-      if (totalChars >= config.maxChars) break;
+      const name = entry.name || basename(entry.path);
+      context.topLevelEntries.push(name);
 
-      // Collect top-level entries
-      context.topLevelEntries.push(entry);
-
-      // Read README* files
-      if (/^README/i.test(entry) && !isExcluded(entry)) {
-        const filePath = join(projectDir, entry);
-        const content = await safeReadFile(filePath);
+      if (totalChars >= config.maxChars) continue;
+      if (/^README/i.test(name) && !isExcluded(name)) {
+        // entry.path is relative to the workspace root and accepted directly.
+        const filePath = entry.path || joinPath(projectDir, name);
+        const content = await safeReadFile(workspace, filePath);
         if (content !== null) {
-          context.readmes[entry] = content;
+          context.readmes[name] = content;
           totalChars += content.length;
         }
       }
@@ -78,10 +88,10 @@ export async function collectContext(
     for (const filePath of mentionedFiles) {
       if (totalChars >= config.maxChars) break;
 
-      const absolutePath = join(projectDir, filePath);
-      if (isExcluded(basename(absolutePath))) continue;
+      const targetPath = joinPath(projectDir, filePath);
+      if (isExcluded(basename(targetPath))) continue;
 
-      const content = await safeReadFile(absolutePath);
+      const content = await safeReadFile(workspace, targetPath);
       if (content !== null) {
         context.mentionedFiles[filePath] = content;
         totalChars += content.length;
@@ -119,14 +129,30 @@ export function formatContext(context: ProjectContext): string {
 
 // --- internal ---
 
-async function safeReadFile(filePath: string): Promise<string | null> {
+const MAX_FILE_BYTES = 32 * 1024;
+
+async function safeReadFile(
+  workspace: WorkspaceFs,
+  filePath: string,
+): Promise<string | null> {
   try {
-    const s = await stat(filePath);
-    if (!s.isFile()) return null;
-    // Skip files larger than 32KB to avoid context explosion
-    if (s.size > 32 * 1024) return null;
-    return await readFile(filePath, "utf-8");
+    const info = await workspace.StatAsync(filePath);
+    if (!info.exists || info.isDir) return null;
+    if (info.size > MAX_FILE_BYTES) return null;
+    const result = await workspace.ReadFileAsync(filePath);
+    return typeof result?.text === "string" ? result.text : null;
   } catch {
     return null;
   }
+}
+
+function joinPath(dir: string, name: string): string {
+  const base = dir.replace(/[\\/]+$/, "");
+  const suffix = name.replace(/^[\\/]+/, "");
+  return base === "" ? suffix : `${base}/${suffix}`;
+}
+
+function basename(path: string): string {
+  const parts = path.split(/[\\/]/);
+  return parts[parts.length - 1] || path;
 }

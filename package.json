@@ -6,7 +6,8 @@
   "description": "OpenCode Desktop composer prompt optimization plugin",
   "scripts": {
     "test": "node --experimental-strip-types --test gui/test/*.test.ts",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "build": "esbuild gui/init.ts --bundle --platform=node --format=cjs --target=es2021 --external:@opencode/* --external:@rune/* --outfile=gui/init.js"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",

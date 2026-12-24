@@ -7,6 +7,6 @@ id = "opencode-prompt-optimizer"
 name = "OpenCode Prompt Optimizer"
 version = "1.0.0"
 contract = "1.22"
-entry = "init.ts"
+entry = "init.js"
 description = "Optimize the composer draft into a structured prompt"
 capabilities = ["server-write"]

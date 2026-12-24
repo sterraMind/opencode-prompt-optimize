@@ -23,7 +23,7 @@ import {
 import { attachSignal, type HostSignal } from "./src/host-signals.ts";
 import { GuiController } from "./src/gui-controller.ts";
 import { buildOptimizationRequest, extractMentions } from "./src/prompt-assembler.ts";
-import { collectContext, formatContext } from "./src/context-collector.ts";
+import { collectContext, formatContext, type WorkspaceFs } from "./src/context-collector.ts";
 
 /** Host "Composer" service surface used by this plugin. */
 interface ComposerService {
@@ -55,6 +55,7 @@ export default plugin.defineWindow((ctx) => {
   const composer = ctx.GetService<ComposerService>("Composer");
   const models = ctx.GetService<ModelsService>("Models");
   const server = ctx.GetService<ServerService>("Server");
+  const workspace = ctx.GetService<WorkspaceFs>("Workspace");
 
   if (composer === undefined) {
     console.error("[prompt-optimizer] Composer service is not available");
@@ -110,7 +111,7 @@ export default plugin.defineWindow((ctx) => {
       const dir = directory();
       const context =
         dir !== undefined
-          ? await collectContext(dir, mentions)
+          ? await collectContext(dir, mentions, undefined, workspace)
           : undefined;
       const contextBlock = context !== undefined ? formatContext(context) : "";
       const request = buildOptimizationRequest(draft, contextBlock);

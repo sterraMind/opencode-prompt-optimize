@@ -22,10 +22,10 @@
 
 ## 4. GUI 插件入口
 
-- [ ] 4.1 编写 `gui/plugin.toml` 与 `gui/init.ts`，用 `plugin.defineWindow` 注册 `AddComposerPill` 和 `AddCommand`，验证 `opencode-desktop --plugin-index` 能列出插件与贡献
+- [x] 4.1 编写 `gui/plugin.toml` 与 `gui/init.ts`，用 `plugin.defineWindow` 注册 `AddComposerPill` 和 `AddCommand`，验证 `opencode-desktop --plugin-index` 能列出插件与贡献
 - [ ] 4.2 接入 `Composer.Text()`、`Composer.SetText()`、`Composer.Directory()`、`Composer.Model()` 与 `Models.List()`，实现按钮触发、结果写回、绝不自动发送和一次撤销；通过 `opencode-desktop --plugin-dir <gui>` 人工验证输入框上方出现按钮且发送前无会话消息
 - [ ] 4.3 实现进行中、成功、失败、可取消状态与取消入口，并确保运行中用户仍可编辑或手动发送；人工验证手动发送后过期结果不会覆盖输入框
-- [ ] 4.4 编写 `doc/installation.md`（v1.0.0）说明临时试运行、正式登记、审批能力清单与回滚步骤，验证按文档命令可完成一次插件加载
+- [x] 4.4 编写 `doc/installation.md`（v1.0.0）说明临时试运行、正式登记、审批能力清单与回滚步骤，验证按文档命令可完成一次插件加载
 
 ## 5. 集成验收与回归
 

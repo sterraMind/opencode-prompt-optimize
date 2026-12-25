@@ -68,6 +68,32 @@ test("buildOptimizedText omits model when option is absent", async () => {
   });
 });
 
+test("buildOptimizedText honors custom model mode and rejects invalid custom model", async () => {
+  await withFixture(async (dir) => {
+    const result = await buildOptimizedText("Draft", dir, {
+      modelMode: "custom",
+      model: "magpie/group/orchestrator",
+    });
+    assert.deepEqual(result.model, {
+      providerID: "magpie",
+      id: "group/orchestrator",
+    });
+
+    await assert.rejects(
+      () => buildOptimizedText("Draft", dir, { modelMode: "custom" }),
+      /custom model is invalid/,
+    );
+    await assert.rejects(
+      () => buildOptimizedText("Draft", dir, { modelMode: "custom", model: "bad" }),
+      /custom model is invalid/,
+    );
+    const composer = await buildOptimizedText("Draft", dir, {
+      modelMode: "composer",
+    });
+    assert.equal(composer.model, undefined);
+  });
+});
+
 test("renderOptimizedResult formats structured sections and falls back to raw text", () => {
   const structured = renderOptimizedResult(
     "## Goal\nBuild a thing\n## Constraints\n- Only HTML\n## Acceptance Criteria\n- Renders",

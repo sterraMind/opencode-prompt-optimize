@@ -19,7 +19,7 @@ import {
   formatOptimizedPrompt,
   extractMentions,
 } from "./src/prompt-assembler.ts";
-import { parseModelRef } from "./src/model-config.ts";
+import { configFromOptions, parseModelRef } from "./src/model-config.ts";
 import { DEFAULT_CONTEXT_CONFIG, EXCLUDED_PATTERNS } from "./src/types.ts";
 
 /** Minimal structural types mirroring the V2 server plugin command domain. */
@@ -174,10 +174,19 @@ export async function buildOptimizedText(
   const mentions = [...extractMentions(draft), ...extraMentions];
   const context = await collectServerContext(projectDir, mentions);
   const request = buildOptimizationRequest(draft, context || undefined);
-  const modelRef = parseModelRef(options?.model);
+  const config = configFromOptions(options);
+  const modelRef =
+    config.mode === "custom"
+      ? parseModelRef(config.customModel)
+      : parseModelRef(options?.model);
   const model = modelRef
     ? { providerID: modelRef.providerId, id: modelRef.modelId }
     : undefined;
+  if (config.mode === "custom" && model === undefined) {
+    throw new Error(
+      "Prompt optimizer custom model is invalid. Set plugin option \"model\" to \"providerID/modelID\" in opencode.json.",
+    );
+  }
   return { text: request, model };
 }
 

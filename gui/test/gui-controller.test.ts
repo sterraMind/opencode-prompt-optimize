@@ -52,6 +52,7 @@ describe("GuiController success path", () => {
     const h = harness();
     assert.equal(h.controller.start(), true);
     assert.equal(h.controller.getStatus(), "running");
+    assert.equal(h.controller.statusKey(), "pill.running");
     assert.equal(h.runs.length, 1);
     assert.equal(h.runs[0].draft, "draft prompt");
 
@@ -61,7 +62,7 @@ describe("GuiController success path", () => {
     assert.equal(h.composer.text, "optimized text");
     assert.equal(h.controller.getStatus(), "succeeded");
     assert.equal(h.controller.canUndo(), true);
-    assert.equal(h.controller.getStatusLabel(), "Optimized");
+    assert.equal(h.controller.statusKey(), "pill.succeeded");
   });
 
   test("undo restores the original draft exactly", async () => {
@@ -96,7 +97,7 @@ describe("GuiController cancellation", () => {
     h.controller.cancel();
 
     assert.equal(h.controller.getStatus(), "cancelled");
-    assert.equal(h.controller.getStatusLabel(), "Cancelled");
+    assert.equal(h.controller.statusKey(), "pill.cancelled");
     assert.equal(h.runs[0].signal.aborted, true);
 
     h.runs[0].resolve({ ok: true, text: "late result" });

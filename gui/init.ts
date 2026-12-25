@@ -29,6 +29,12 @@ import {
   type ServerService,
 } from "./src/host-completion.ts";
 import { attachSignal, type HostSignal } from "./src/host-signals.ts";
+import {
+  createTranslator,
+  errorMessageKey,
+  type I18nService,
+  type MessageArgs,
+} from "./src/i18n.ts";
 import { GuiController } from "./src/gui-controller.ts";
 import { buildOptimizationRequest, extractMentions } from "./src/prompt-assembler.ts";
 import { collectContext, formatContext, type WorkspaceFs } from "./src/context-collector.ts";
@@ -37,7 +43,7 @@ import {
   resolveModelConfig,
   type ModelConfig,
 } from "./src/model-config.ts";
-import type { ModelEntry } from "./src/types.ts";
+import type { ModelEntry, OptimizationResult } from "./src/types.ts";
 
 /** Host "Composer" service surface used by this plugin. */
 interface ComposerService {
@@ -94,6 +100,27 @@ export default plugin.defineWindow((ctx) => {
     } catch {
       // Never break the optimization flow because a toast failed.
     }
+  };
+
+  // ---------------------------------------------------------------------
+  // Localization
+  // ---------------------------------------------------------------------
+
+  /**
+   * The host I18n service reads `locales/<id>.json` from this plugin folder
+   * and falls back to `locales/en.json`. Older hosts may not expose it, so
+   * `createTranslator` also falls back to the English map in src/i18n.ts.
+   */
+  const i18n = ctx.GetService<I18nService>("I18n");
+  let t = createTranslator(i18n);
+
+  /** Localized failure text for an optimization result. */
+  const localizeError = (result: OptimizationResult): string => {
+    const args: MessageArgs = {
+      ...(result.details ?? {}),
+      message: result.details?.message ?? result.error ?? "",
+    };
+    return t(errorMessageKey(result.code), args);
   };
 
   // ---------------------------------------------------------------------
@@ -178,7 +205,7 @@ export default plugin.defineWindow((ctx) => {
       const request = buildOptimizationRequest(draft, contextBlock);
       const result = await adapter.optimize(request, { signal, directory: dir });
       if (!result.ok && controller.getStatus() !== "cancelled") {
-        toastError("Optimization failed", result.error);
+        toastError(t("toast.failedTitle"), localizeError(result));
       }
       return result;
     },
@@ -193,7 +220,7 @@ export default plugin.defineWindow((ctx) => {
     // start() returned false: either one is already running or the draft
     // is empty. Only the empty-draft case gets a toast.
     if (controller.getStatus() !== "running") {
-      toastError("Empty draft", "Please enter a draft before optimizing");
+      toastError(t("toast.emptyDraftTitle"), t("toast.emptyDraftDescription"));
     }
   };
 
@@ -218,81 +245,146 @@ export default plugin.defineWindow((ctx) => {
   });
 
   // ---------------------------------------------------------------------
-  // Settings page
+  // Settings page, composer pill and command palette
+  //
+  // Specs bake their copy in at registration time, so a language change
+  // withdraws them and registers fresh ones (I18n.Changed, contract 1.22).
   // ---------------------------------------------------------------------
 
-  ctx.AddSettingsPage({
-    id: "opencode-prompt-optimizer",
-    title: "Prompt Optimizer",
-    description: "Choose which model rewrites your composer draft",
-    icon: "sparkles",
-    entries: [
-      {
-        id: "prompt-optimizer.use-custom-model",
-        title: "Use a custom model",
-        description: "When off, optimization uses the model selected in the composer.",
-      },
-      {
-        id: "prompt-optimizer.custom-model",
-        title: "Custom model",
-        description: "Used only when \"Use a custom model\" is on.",
-      },
-    ],
-    render: (view) =>
-      view.Memo(
-        "prompt-optimizer-settings",
-        `${configStore?.Version() ?? 0}:${refresh.Version()}`,
-        () => {
-          const current = config;
-          const catalog = safe(() => models?.List()) ?? [];
-          const options = catalog.map((m) => ({
-            value: formatModelRef({ providerId: m.providerId, modelId: m.modelId }),
-            label: `${m.name} (${m.providerId})`,
-          }));
-          return ui.settingsList({ title: "Model" }, [
-            ui.settingsRow(
-              {
-                id: "prompt-optimizer.use-custom-model",
-                title: "Use a custom model",
-                description:
-                  "When off, optimization uses the model selected in the composer.",
-              },
-              ui.switch({
-                checked: current.mode === "custom",
-                onChange: view.Handler((event) => {
-                  saveConfig({
-                    mode: event.checked === true ? "custom" : "composer",
-                    customModel: config.customModel,
-                  });
-                }),
-              }),
-            ),
-            ui.settingsRow(
-              {
-                id: "prompt-optimizer.custom-model",
-                title: "Custom model",
-                description:
-                  "Used only when the switch above is on. A missing model is reported as an error and never replaced by the composer model.",
-              },
-              ui.select({
-                value: current.customModel === "" ? undefined : current.customModel,
-                placeholder: "Choose a model",
-                options,
-                disabled: current.mode !== "custom",
-                onChange: view.Handler((event) => {
-                  if (typeof event.value === "string") {
-                    saveConfig({ mode: config.mode, customModel: event.value });
-                  }
-                }),
-              }),
-            ),
-          ]);
+  const asContribution = (value: Contribution | void): Contribution | undefined =>
+    value === undefined ? undefined : value;
+
+  const registerSettingsPage = (): Contribution | void =>
+    ctx.AddSettingsPage({
+      id: "opencode-prompt-optimizer",
+      title: t("settings.title"),
+      description: t("settings.description"),
+      icon: "sparkles",
+      entries: [
+        {
+          id: "prompt-optimizer.use-custom-model",
+          title: t("settings.useCustomModel.title"),
+          description: t("settings.useCustomModel.description"),
         },
-      ),
+        {
+          id: "prompt-optimizer.custom-model",
+          title: t("settings.customModel.title"),
+          description: t("settings.customModel.description"),
+        },
+      ],
+      render: (view) =>
+        view.Memo(
+          "prompt-optimizer-settings",
+          `${configStore?.Version() ?? 0}:${refresh.Version()}`,
+          () => {
+            const current = config;
+            const catalog = safe(() => models?.List()) ?? [];
+            const options = catalog.map((m) => ({
+              value: formatModelRef({ providerId: m.providerId, modelId: m.modelId }),
+              label: `${m.name} (${m.providerId})`,
+            }));
+            return ui.settingsList({ title: t("settings.sectionModel") }, [
+              ui.settingsRow(
+                {
+                  id: "prompt-optimizer.use-custom-model",
+                  title: t("settings.useCustomModel.title"),
+                  description: t("settings.useCustomModel.description"),
+                },
+                ui.switch({
+                  checked: current.mode === "custom",
+                  onChange: view.Handler((event) => {
+                    saveConfig({
+                      mode: event.checked === true ? "custom" : "composer",
+                      customModel: config.customModel,
+                    });
+                  }),
+                }),
+              ),
+              ui.settingsRow(
+                {
+                  id: "prompt-optimizer.custom-model",
+                  title: t("settings.customModel.title"),
+                  description: t("settings.customModel.description"),
+                },
+                ui.select({
+                  value: current.customModel === "" ? undefined : current.customModel,
+                  placeholder: t("settings.chooseModel"),
+                  options,
+                  disabled: current.mode !== "custom",
+                  onChange: view.Handler((event) => {
+                    if (typeof event.value === "string") {
+                      saveConfig({ mode: config.mode, customModel: event.value });
+                    }
+                  }),
+                }),
+              ),
+            ]);
+          },
+        ),
+    });
+
+  const registerCommands = (): Contribution[] => {
+    const registered: Contribution[] = [];
+    const keep = (value: Contribution | void): void => {
+      const contribution = asContribution(value);
+      if (contribution !== undefined) registered.push(contribution);
+    };
+    keep(
+      ctx.AddCommand({
+        id: "prompt-optimizer.optimize",
+        title: t("command.optimize.title"),
+        description: t("command.optimize.description"),
+        group: t("command.group"),
+        run: () => {
+          startOptimization();
+        },
+      }),
+    );
+    keep(
+      ctx.AddCommand({
+        id: "prompt-optimizer.cancel",
+        title: t("command.cancel.title"),
+        description: t("command.cancel.description"),
+        group: t("command.group"),
+        run: () => {
+          controller.cancel();
+        },
+      }),
+    );
+    keep(
+      ctx.AddCommand({
+        id: "prompt-optimizer.undo",
+        title: t("command.undo.title"),
+        description: t("command.undo.description"),
+        group: t("command.group"),
+        run: () => {
+          controller.undo();
+        },
+      }),
+    );
+    return registered;
+  };
+
+  let settingsContribution = asContribution(registerSettingsPage());
+  let commands = registerCommands();
+
+  // Re-register the localized specs and redraw when the interface language
+  // changes. Without this the page title and the command palette would keep
+  // the copy of the language the window was opened in.
+  attachSignal(i18n?.Changed, () => {
+    t = createTranslator(i18n);
+    settingsContribution?.Withdraw();
+    settingsContribution = asContribution(registerSettingsPage());
+    for (const contribution of commands) {
+      contribution.Withdraw();
+    }
+    commands = registerCommands();
+    refresh.Fire();
+    pill?.Refresh();
   });
 
   // ---------------------------------------------------------------------
-  // Composer pill + commands
+  // Composer pill
   // ---------------------------------------------------------------------
 
   const pillHandle: Contribution | void = ctx.AddComposerPill({
@@ -308,8 +400,8 @@ export default plugin.defineWindow((ctx) => {
       const rows = [
         {
           id: "optimize",
-          label: "Optimize",
-          detail: "Rewrite the draft into a structured prompt",
+          label: t("row.optimize.label"),
+          detail: t("row.optimize.detail"),
           run: () => {
             startOptimization();
           },
@@ -318,8 +410,8 @@ export default plugin.defineWindow((ctx) => {
       if (status === "running") {
         rows.push({
           id: "cancel",
-          label: "Cancel",
-          detail: "Stop the running optimization",
+          label: t("row.cancel.label"),
+          detail: t("row.cancel.detail"),
           run: () => {
             controller.cancel();
           },
@@ -328,49 +420,21 @@ export default plugin.defineWindow((ctx) => {
       if (controller.canUndo()) {
         rows.push({
           id: "undo",
-          label: "Undo",
-          detail: "Restore the original draft",
+          label: t("row.undo.label"),
+          detail: t("row.undo.detail"),
           run: () => {
             controller.undo();
           },
         });
       }
       return {
-        label: controller.getStatusLabel(),
+        label: t(controller.statusKey()),
         icon: "sparkles",
         tone: status === "running" ? "accent" : status === "failed" ? "danger" : undefined,
-        title: "Optimize the composer draft into a structured prompt",
+        title: t("pill.title"),
         rows,
       };
     },
   });
   pill = pillHandle === undefined ? undefined : pillHandle;
-
-  ctx.AddCommand({
-    id: "prompt-optimizer.optimize",
-    title: "Optimize Prompt",
-    description: "Rewrite the composer draft into a structured prompt",
-    group: "Prompt Optimizer",
-    run: () => {
-      startOptimization();
-    },
-  });
-  ctx.AddCommand({
-    id: "prompt-optimizer.cancel",
-    title: "Cancel Optimization",
-    description: "Cancel the running optimization",
-    group: "Prompt Optimizer",
-    run: () => {
-      controller.cancel();
-    },
-  });
-  ctx.AddCommand({
-    id: "prompt-optimizer.undo",
-    title: "Undo Optimization",
-    description: "Restore the original draft text",
-    group: "Prompt Optimizer",
-    run: () => {
-      controller.undo();
-    },
-  });
 });

@@ -48,6 +48,15 @@ export interface OptimizationResult {
   structured?: OptimizedPrompt;
   /** Error message (present on failure). */
   error?: string;
+  /**
+   * Machine-readable failure reason for localization (present on failure):
+   * "no-models" | "no-selection" | "model-unavailable" |
+   * "custom-not-configured" | "custom-unavailable" | "timeout" |
+   * "cancelled" | "empty-response" | "failed".
+   */
+  code?: string;
+  /** Values interpolated into the localized failure message. */
+  details?: { providerId?: string; modelId?: string; message?: string };
 }
 
 /** Context collected from the project for inclusion in the optimization prompt. */

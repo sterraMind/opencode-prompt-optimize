@@ -53,6 +53,7 @@ export interface ModelAdapterOptions {
 
 /** Thrown when the host reports no configured models at all. */
 export class NoModelsAvailableError extends Error {
+  readonly code = "no-models";
   constructor() {
     super("No models available. Configure models in OpenCode settings.");
     this.name = "NoModelsAvailableError";
@@ -61,6 +62,7 @@ export class NoModelsAvailableError extends Error {
 
 /** Thrown when the composer mode is active and the composer has no model. */
 export class ModelNotSelectedError extends Error {
+  readonly code = "no-selection";
   constructor() {
     super("No model selected. Please choose a model first.");
     this.name = "ModelNotSelectedError";
@@ -69,6 +71,7 @@ export class ModelNotSelectedError extends Error {
 
 /** Thrown when the composer model is no longer in the catalog. */
 export class ModelUnavailableError extends Error {
+  readonly code = "model-unavailable";
   readonly providerId: string;
   readonly modelId: string;
 
@@ -85,6 +88,7 @@ export const ModelNotFoundError = ModelUnavailableError;
 
 /** Thrown when custom mode is active but no valid custom model is set. */
 export class CustomModelNotConfiguredError extends Error {
+  readonly code = "custom-not-configured";
   constructor() {
     super(
       "Custom model is enabled, but no valid custom model is selected. " +
@@ -96,6 +100,7 @@ export class CustomModelNotConfiguredError extends Error {
 
 /** Thrown when the configured custom model is not in the host catalog. */
 export class CustomModelUnavailableError extends Error {
+  readonly code = "custom-unavailable";
   readonly providerId: string;
   readonly modelId: string;
 
@@ -125,21 +130,51 @@ function isAbortError(err: unknown): boolean {
 
 /** Map an unknown error to the user-facing message. */
 export function describeError(err: unknown): string {
+  return describeErrorInfo(err).error;
+}
+
+/** User-facing message plus a stable code (for localization) and details. */
+export function describeErrorInfo(err: unknown): {
+  error: string;
+  code: string;
+  details?: { providerId?: string; modelId?: string; message?: string };
+} {
   if (
     err instanceof NoModelsAvailableError ||
     err instanceof ModelNotSelectedError ||
-    err instanceof ModelUnavailableError ||
-    err instanceof CustomModelNotConfiguredError ||
-    err instanceof CustomModelUnavailableError
+    err instanceof CustomModelNotConfiguredError
   ) {
-    return err.message;
+    return { error: err.message, code: err.code };
   }
-  if (isAbortError(err)) return "Model call was cancelled.";
+  if (err instanceof ModelUnavailableError) {
+    return {
+      error: err.message,
+      code: err.code,
+      details: { providerId: err.providerId, modelId: err.modelId },
+    };
+  }
+  if (err instanceof CustomModelUnavailableError) {
+    return {
+      error: err.message,
+      code: err.code,
+      details: { providerId: err.providerId, modelId: err.modelId },
+    };
+  }
+  if (isAbortError(err)) {
+    return { error: "Model call was cancelled.", code: "cancelled" };
+  }
   if (isTimeoutError(err)) {
-    return "Model call timed out. Please try again, or raise the timeout in the plugin settings.";
+    return {
+      error:
+        "Model call timed out. Please try again, or raise the timeout in the plugin settings.",
+      code: "timeout",
+    };
   }
   const message = err instanceof Error ? err.message : String(err);
-  return `Model call failed: ${message}`;
+  if (/empty response/i.test(message)) {
+    return { error: message, code: "empty-response" };
+  }
+  return { error: `Model call failed: ${message}`, code: "failed", details: { message } };
 }
 
 export class ModelAdapter {
@@ -249,7 +284,8 @@ export class ModelAdapter {
       }
       return { ok: true, text };
     } catch (err) {
-      return { ok: false, error: describeError(err) };
+      const info = describeErrorInfo(err);
+      return { ok: false, error: info.error, code: info.code, details: info.details };
     }
   }
 }

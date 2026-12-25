@@ -141,11 +141,24 @@ describe("init.ts signal wiring (source inspection)", () => {
   });
 
   it("shows Toast.Error on failure and on empty-draft start", () => {
-    assert.match(initSource, /toastError\("Optimization failed",\s*result\.error\)/);
+    assert.match(initSource, /toastError\(t\("toast\.failedTitle"\),\s*localizeError\(result\)\)/);
     assert.match(
       initSource,
-      /toastError\("Empty draft",\s*"Please enter a draft before optimizing"\)/,
+      /toastError\(t\("toast\.emptyDraftTitle"\),\s*t\("toast\.emptyDraftDescription"\)\)/,
     );
+  });
+
+  it("localizes every user-facing string through the I18n service", () => {
+    assert.match(initSource, /ctx\.GetService<I18nService>\("I18n"\)/);
+    assert.match(initSource, /createTranslator\(i18n\)/);
+    // No hard-coded English UI copy left in the window half.
+    assert.ok(
+      !/"(Optimize Prompt|Optimization failed|Use a custom model|Custom model)"/.test(initSource),
+      "hard-coded UI strings must move to the catalogs",
+    );
+    // Language changes must re-register the specs that baked their copy in.
+    assert.match(initSource, /attachSignal\(i18n\?\.Changed,/);
+    assert.match(initSource, /settingsContribution\?\.Withdraw\(\)/);
   });
 
   it("wires session changes to controller.onSessionChanged via attachSignal", () => {

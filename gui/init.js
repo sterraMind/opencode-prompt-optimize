@@ -73,18 +73,21 @@ function resolveModelConfig(options, stored) {
 var NoModelsAvailableError = class extends Error {
   constructor() {
     super("No models available. Configure models in OpenCode settings.");
+    __publicField(this, "code", "no-models");
     this.name = "NoModelsAvailableError";
   }
 };
 var ModelNotSelectedError = class extends Error {
   constructor() {
     super("No model selected. Please choose a model first.");
+    __publicField(this, "code", "no-selection");
     this.name = "ModelNotSelectedError";
   }
 };
 var ModelUnavailableError = class extends Error {
   constructor(providerId, modelId) {
     super(`Model ${modelId} (${providerId}) is no longer available.`);
+    __publicField(this, "code", "model-unavailable");
     __publicField(this, "providerId");
     __publicField(this, "modelId");
     this.name = "ModelUnavailableError";
@@ -97,6 +100,7 @@ var CustomModelNotConfiguredError = class extends Error {
     super(
       'Custom model is enabled, but no valid custom model is selected. Choose one in Settings -> Prompt Optimizer, or turn off "Use a custom model".'
     );
+    __publicField(this, "code", "custom-not-configured");
     this.name = "CustomModelNotConfiguredError";
   }
 };
@@ -105,6 +109,7 @@ var CustomModelUnavailableError = class extends Error {
     super(
       `Custom model ${modelId} (${providerId}) is not available. Pick another custom model in Settings -> Prompt Optimizer.`
     );
+    __publicField(this, "code", "custom-unavailable");
     __publicField(this, "providerId");
     __publicField(this, "modelId");
     this.name = "CustomModelUnavailableError";
@@ -119,16 +124,38 @@ function isTimeoutError(err) {
 function isAbortError(err) {
   return err instanceof Error && err.name === "AbortError";
 }
-function describeError(err) {
-  if (err instanceof NoModelsAvailableError || err instanceof ModelNotSelectedError || err instanceof ModelUnavailableError || err instanceof CustomModelNotConfiguredError || err instanceof CustomModelUnavailableError) {
-    return err.message;
+function describeErrorInfo(err) {
+  if (err instanceof NoModelsAvailableError || err instanceof ModelNotSelectedError || err instanceof CustomModelNotConfiguredError) {
+    return { error: err.message, code: err.code };
   }
-  if (isAbortError(err)) return "Model call was cancelled.";
+  if (err instanceof ModelUnavailableError) {
+    return {
+      error: err.message,
+      code: err.code,
+      details: { providerId: err.providerId, modelId: err.modelId }
+    };
+  }
+  if (err instanceof CustomModelUnavailableError) {
+    return {
+      error: err.message,
+      code: err.code,
+      details: { providerId: err.providerId, modelId: err.modelId }
+    };
+  }
+  if (isAbortError(err)) {
+    return { error: "Model call was cancelled.", code: "cancelled" };
+  }
   if (isTimeoutError(err)) {
-    return "Model call timed out. Please try again, or raise the timeout in the plugin settings.";
+    return {
+      error: "Model call timed out. Please try again, or raise the timeout in the plugin settings.",
+      code: "timeout"
+    };
   }
   const message = err instanceof Error ? err.message : String(err);
-  return `Model call failed: ${message}`;
+  if (/empty response/i.test(message)) {
+    return { error: message, code: "empty-response" };
+  }
+  return { error: `Model call failed: ${message}`, code: "failed", details: { message } };
 }
 var ModelAdapter = class {
   constructor(options) {
@@ -216,7 +243,8 @@ var ModelAdapter = class {
       }
       return { ok: true, text };
     } catch (err) {
-      return { ok: false, error: describeError(err) };
+      const info = describeErrorInfo(err);
+      return { ok: false, error: info.error, code: info.code, details: info.details };
     }
   }
 };
@@ -380,6 +408,95 @@ function attachSignal(signal, listener) {
   };
 }
 
+// gui/src/i18n.ts
+var MESSAGES_EN = {
+  "settings.title": "Prompt Optimizer",
+  "settings.description": "Choose which model rewrites your composer draft",
+  "settings.sectionModel": "Model",
+  "settings.useCustomModel.title": "Use a custom model",
+  "settings.useCustomModel.description": "When off, optimization uses the model selected in the composer.",
+  "settings.customModel.title": "Custom model",
+  "settings.customModel.description": "Used only when the switch above is on. A missing model is reported as an error and never replaced by the composer model.",
+  "settings.chooseModel": "Choose a model",
+  "pill.idle": "Optimize Prompt",
+  "pill.running": "Optimizing...",
+  "pill.succeeded": "Optimized",
+  "pill.failed": "Optimization failed",
+  "pill.cancelled": "Cancelled",
+  "pill.title": "Optimize the composer draft into a structured prompt",
+  "row.optimize.label": "Optimize",
+  "row.optimize.detail": "Rewrite the draft into a structured prompt",
+  "row.cancel.label": "Cancel",
+  "row.cancel.detail": "Stop the running optimization",
+  "row.undo.label": "Undo",
+  "row.undo.detail": "Restore the original draft",
+  "command.group": "Prompt Optimizer",
+  "command.optimize.title": "Optimize Prompt",
+  "command.optimize.description": "Rewrite the composer draft into a structured prompt",
+  "command.cancel.title": "Cancel Optimization",
+  "command.cancel.description": "Cancel the running optimization",
+  "command.undo.title": "Undo Optimization",
+  "command.undo.description": "Restore the original draft text",
+  "toast.failedTitle": "Optimization failed",
+  "toast.emptyDraftTitle": "Nothing to optimize",
+  "toast.emptyDraftDescription": "Type a draft prompt first.",
+  "error.noModels": "No models available. Configure models in OpenCode settings.",
+  "error.noSelection": "No model selected. Please choose a model first.",
+  "error.modelUnavailable": "Model {{modelId}} ({{providerId}}) is no longer available.",
+  "error.customNotConfigured": 'Custom model is enabled, but no valid custom model is selected. Choose one in Settings -> Prompt Optimizer, or turn off "Use a custom model".',
+  "error.customUnavailable": "Custom model {{modelId}} ({{providerId}}) is not available. Pick another custom model in Settings -> Prompt Optimizer.",
+  "error.timeout": "Model call timed out. Please try again, or raise the timeout in the plugin settings.",
+  "error.cancelled": "Model call was cancelled.",
+  "error.emptyResponse": "Model returned an empty response.",
+  "error.failed": "Model call failed: {{message}}"
+};
+var MESSAGE_KEYS = Object.keys(MESSAGES_EN);
+function interpolate(template, args) {
+  if (args === void 0) return template;
+  return template.replace(/\{\{\s*([\w.]+)\s*\}\}/g, (whole, name) => {
+    const value = args[name];
+    return value === void 0 ? "" : String(value);
+  });
+}
+function createTranslator(host) {
+  return (key, args) => {
+    if (host !== void 0) {
+      try {
+        const localized = host.T(key, args);
+        if (typeof localized === "string" && localized !== "" && localized !== key) {
+          return localized;
+        }
+      } catch {
+      }
+    }
+    const fallback = MESSAGES_EN[key];
+    if (fallback === void 0) return key;
+    return interpolate(fallback, args);
+  };
+}
+function errorMessageKey(code) {
+  switch (code) {
+    case "no-models":
+      return "error.noModels";
+    case "no-selection":
+      return "error.noSelection";
+    case "model-unavailable":
+      return "error.modelUnavailable";
+    case "custom-not-configured":
+      return "error.customNotConfigured";
+    case "custom-unavailable":
+      return "error.customUnavailable";
+    case "timeout":
+      return "error.timeout";
+    case "cancelled":
+      return "error.cancelled";
+    case "empty-response":
+      return "error.emptyResponse";
+    default:
+      return "error.failed";
+  }
+}
+
 // gui/src/state-machine.ts
 var nextId = 0;
 function createOperation(originalText) {
@@ -492,18 +609,22 @@ var GuiController = class {
   getStatus() {
     return this.status;
   }
-  getStatusLabel() {
+  /**
+   * The i18n message key for the current status, resolved to the interface
+   * language by the host I18n service (see src/i18n.ts).
+   */
+  statusKey() {
     switch (this.status) {
       case "running":
-        return "Optimizing...";
+        return "pill.running";
       case "succeeded":
-        return "Optimized";
+        return "pill.succeeded";
       case "failed":
-        return "Optimization failed";
+        return "pill.failed";
       case "cancelled":
-        return "Cancelled";
+        return "pill.cancelled";
       default:
-        return "Optimize Prompt";
+        return "pill.idle";
     }
   }
   getLastError() {
@@ -679,8 +800,7 @@ function buildOptimizationRequest(draft, contextBlock) {
   const parts = [];
   parts.push(OPTIMIZATION_SYSTEM_PROMPT);
   parts.push("---");
-  parts.push("## User Draft");
-  parts.push(draft.trim());
+  parts.push("## User Draft\n" + draft.trim());
   if (contextBlock) {
     parts.push("---");
     parts.push("## Project Context");
@@ -835,6 +955,15 @@ var init_default = import_plugin.default.defineWindow((ctx) => {
     } catch {
     }
   };
+  const i18n = ctx.GetService("I18n");
+  let t = createTranslator(i18n);
+  const localizeError = (result) => {
+    const args = {
+      ...result.details ?? {},
+      message: result.details?.message ?? result.error ?? ""
+    };
+    return t(errorMessageKey(result.code), args);
+  };
   const configStore = safe(
     () => store?.Value("modelConfig", resolveModelConfig(ctx.options, void 0))
   );
@@ -891,7 +1020,7 @@ var init_default = import_plugin.default.defineWindow((ctx) => {
       const request = buildOptimizationRequest(draft, contextBlock);
       const result = await adapter.optimize(request, { signal, directory: dir });
       if (!result.ok && controller.getStatus() !== "cancelled") {
-        toastError("Optimization failed", result.error);
+        toastError(t("toast.failedTitle"), localizeError(result));
       }
       return result;
     },
@@ -902,7 +1031,7 @@ var init_default = import_plugin.default.defineWindow((ctx) => {
   const startOptimization = () => {
     if (controller.start()) return;
     if (controller.getStatus() !== "running") {
-      toastError("Empty draft", "Please enter a draft before optimizing");
+      toastError(t("toast.emptyDraftTitle"), t("toast.emptyDraftDescription"));
     }
   };
   attachSignal(composer.TextChanged, () => controller.onComposerTextChanged());
@@ -915,21 +1044,22 @@ var init_default = import_plugin.default.defineWindow((ctx) => {
   attachSignal(configStore?.Changed, (stored) => {
     applyConfig(resolveModelConfig(ctx.options, stored));
   });
-  ctx.AddSettingsPage({
+  const asContribution = (value) => value === void 0 ? void 0 : value;
+  const registerSettingsPage = () => ctx.AddSettingsPage({
     id: "opencode-prompt-optimizer",
-    title: "Prompt Optimizer",
-    description: "Choose which model rewrites your composer draft",
+    title: t("settings.title"),
+    description: t("settings.description"),
     icon: "sparkles",
     entries: [
       {
         id: "prompt-optimizer.use-custom-model",
-        title: "Use a custom model",
-        description: "When off, optimization uses the model selected in the composer."
+        title: t("settings.useCustomModel.title"),
+        description: t("settings.useCustomModel.description")
       },
       {
         id: "prompt-optimizer.custom-model",
-        title: "Custom model",
-        description: 'Used only when "Use a custom model" is on.'
+        title: t("settings.customModel.title"),
+        description: t("settings.customModel.description")
       }
     ],
     render: (view) => view.Memo(
@@ -942,12 +1072,12 @@ var init_default = import_plugin.default.defineWindow((ctx) => {
           value: formatModelRef({ providerId: m.providerId, modelId: m.modelId }),
           label: `${m.name} (${m.providerId})`
         }));
-        return ui.settingsList({ title: "Model" }, [
+        return ui.settingsList({ title: t("settings.sectionModel") }, [
           ui.settingsRow(
             {
               id: "prompt-optimizer.use-custom-model",
-              title: "Use a custom model",
-              description: "When off, optimization uses the model selected in the composer."
+              title: t("settings.useCustomModel.title"),
+              description: t("settings.useCustomModel.description")
             },
             ui.switch({
               checked: current.mode === "custom",
@@ -962,12 +1092,12 @@ var init_default = import_plugin.default.defineWindow((ctx) => {
           ui.settingsRow(
             {
               id: "prompt-optimizer.custom-model",
-              title: "Custom model",
-              description: "Used only when the switch above is on. A missing model is reported as an error and never replaced by the composer model."
+              title: t("settings.customModel.title"),
+              description: t("settings.customModel.description")
             },
             ui.select({
               value: current.customModel === "" ? void 0 : current.customModel,
-              placeholder: "Choose a model",
+              placeholder: t("settings.chooseModel"),
               options,
               disabled: current.mode !== "custom",
               onChange: view.Handler((event) => {
@@ -981,6 +1111,60 @@ var init_default = import_plugin.default.defineWindow((ctx) => {
       }
     )
   });
+  const registerCommands = () => {
+    const registered = [];
+    const keep = (value) => {
+      const contribution = asContribution(value);
+      if (contribution !== void 0) registered.push(contribution);
+    };
+    keep(
+      ctx.AddCommand({
+        id: "prompt-optimizer.optimize",
+        title: t("command.optimize.title"),
+        description: t("command.optimize.description"),
+        group: t("command.group"),
+        run: () => {
+          startOptimization();
+        }
+      })
+    );
+    keep(
+      ctx.AddCommand({
+        id: "prompt-optimizer.cancel",
+        title: t("command.cancel.title"),
+        description: t("command.cancel.description"),
+        group: t("command.group"),
+        run: () => {
+          controller.cancel();
+        }
+      })
+    );
+    keep(
+      ctx.AddCommand({
+        id: "prompt-optimizer.undo",
+        title: t("command.undo.title"),
+        description: t("command.undo.description"),
+        group: t("command.group"),
+        run: () => {
+          controller.undo();
+        }
+      })
+    );
+    return registered;
+  };
+  let settingsContribution = asContribution(registerSettingsPage());
+  let commands = registerCommands();
+  attachSignal(i18n?.Changed, () => {
+    t = createTranslator(i18n);
+    settingsContribution?.Withdraw();
+    settingsContribution = asContribution(registerSettingsPage());
+    for (const contribution of commands) {
+      contribution.Withdraw();
+    }
+    commands = registerCommands();
+    refresh.Fire();
+    pill?.Refresh();
+  });
   const pillHandle = ctx.AddComposerPill({
     id: "prompt-optimizer",
     order: 10,
@@ -992,8 +1176,8 @@ var init_default = import_plugin.default.defineWindow((ctx) => {
       const rows = [
         {
           id: "optimize",
-          label: "Optimize",
-          detail: "Rewrite the draft into a structured prompt",
+          label: t("row.optimize.label"),
+          detail: t("row.optimize.detail"),
           run: () => {
             startOptimization();
           }
@@ -1002,8 +1186,8 @@ var init_default = import_plugin.default.defineWindow((ctx) => {
       if (status === "running") {
         rows.push({
           id: "cancel",
-          label: "Cancel",
-          detail: "Stop the running optimization",
+          label: t("row.cancel.label"),
+          detail: t("row.cancel.detail"),
           run: () => {
             controller.cancel();
           }
@@ -1012,48 +1196,21 @@ var init_default = import_plugin.default.defineWindow((ctx) => {
       if (controller.canUndo()) {
         rows.push({
           id: "undo",
-          label: "Undo",
-          detail: "Restore the original draft",
+          label: t("row.undo.label"),
+          detail: t("row.undo.detail"),
           run: () => {
             controller.undo();
           }
         });
       }
       return {
-        label: controller.getStatusLabel(),
+        label: t(controller.statusKey()),
         icon: "sparkles",
         tone: status === "running" ? "accent" : status === "failed" ? "danger" : void 0,
-        title: "Optimize the composer draft into a structured prompt",
+        title: t("pill.title"),
         rows
       };
     }
   });
   pill = pillHandle === void 0 ? void 0 : pillHandle;
-  ctx.AddCommand({
-    id: "prompt-optimizer.optimize",
-    title: "Optimize Prompt",
-    description: "Rewrite the composer draft into a structured prompt",
-    group: "Prompt Optimizer",
-    run: () => {
-      startOptimization();
-    }
-  });
-  ctx.AddCommand({
-    id: "prompt-optimizer.cancel",
-    title: "Cancel Optimization",
-    description: "Cancel the running optimization",
-    group: "Prompt Optimizer",
-    run: () => {
-      controller.cancel();
-    }
-  });
-  ctx.AddCommand({
-    id: "prompt-optimizer.undo",
-    title: "Undo Optimization",
-    description: "Restore the original draft text",
-    group: "Prompt Optimizer",
-    run: () => {
-      controller.undo();
-    }
-  });
 });

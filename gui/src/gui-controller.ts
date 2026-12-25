@@ -64,18 +64,22 @@ export class GuiController {
     return this.status;
   }
 
-  getStatusLabel(): string {
+  /**
+   * The i18n message key for the current status, resolved to the interface
+   * language by the host I18n service (see src/i18n.ts).
+   */
+  statusKey(): string {
     switch (this.status) {
       case "running":
-        return "Optimizing...";
+        return "pill.running";
       case "succeeded":
-        return "Optimized";
+        return "pill.succeeded";
       case "failed":
-        return "Optimization failed";
+        return "pill.failed";
       case "cancelled":
-        return "Cancelled";
+        return "pill.cancelled";
       default:
-        return "Optimize Prompt";
+        return "pill.idle";
     }
   }
 

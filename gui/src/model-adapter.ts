@@ -14,9 +14,9 @@
  * - Unavailable models and call timeouts produce distinct error messages.
  *
  * The actual model call is delegated to a swappable `CompletionService`;
- * the production wiring uses `host-completion.ts` (isolated session over
- * the host Server service). This module never reads credentials and never
- * logs draft text.
+ * the production wiring uses `host-completion.ts` (stateless generate/text
+ * request over the host Server service). This module never reads
+ * credentials and never logs draft text.
  */
 
 import type { OptimizationResult, ModelEntry } from "./types.ts";

@@ -242,10 +242,8 @@ var HostCompletionError = class extends Error {
     this.name = "HostCompletionError";
   }
 };
-var SESSION_TITLE = "Prompt Optimizer";
-var DEFAULT_POLL_INTERVAL_MS = 500;
+var GENERATE_TEXT_PATH = "/api/experimental/generate/text";
 var DEFAULT_REQUEST_TIMEOUT_MS = 12e4;
-var PROMPT_CALL_TIMEOUT_SECONDS = 60;
 function asRecord(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value) ? value : null;
 }
@@ -268,24 +266,63 @@ function extractAssistantText(json) {
   }
   return texts.length > 0 ? texts.join("\n") : null;
 }
-function extractSessionId(json) {
-  const record = asRecord(json) ?? asRecord(asRecord(json)?.data);
-  if (record === null) return null;
-  for (const key of ["id", "sessionID", "sessionId"]) {
-    const value = record[key];
-    if (typeof value === "string" && value !== "") return value;
+function extractGeneratedText(json) {
+  const root = asRecord(json);
+  if (root === null) return null;
+  const data = asRecord(root.data);
+  const candidates = [
+    data === null ? void 0 : data.text,
+    root.text,
+    root.data
+  ];
+  for (const candidate of candidates) {
+    if (typeof candidate === "string" && candidate.trim() !== "") return candidate;
   }
-  return null;
+  return extractAssistantText(json);
 }
 function describeFailure(action, response) {
   const detail = response.error ?? (response.text ? response.text.slice(0, 200) : "");
   return `Failed to ${action}: HTTP ${response.status}${detail !== "" ? ` \u2014 ${detail}` : ""}`;
 }
-function sleep(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
 function isAborted(signal) {
   return signal !== void 0 && signal.aborted;
+}
+function withAbortAndTimeout(pending, timeoutMs, signal) {
+  return new Promise((resolve, reject) => {
+    if (isAborted(signal)) {
+      reject(new HostCompletionAbortError());
+      return;
+    }
+    let timer;
+    const onAbort = () => {
+      if (timer !== void 0) clearTimeout(timer);
+      reject(new HostCompletionAbortError());
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
+    timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      reject(
+        new HostCompletionTimeoutError(
+          `Model request timed out after ${Math.round(timeoutMs / 1e3)}s`,
+          timeoutMs
+        )
+      );
+    }, timeoutMs);
+    const cleanup = () => {
+      if (timer !== void 0) clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
+    };
+    pending.then(
+      (value) => {
+        cleanup();
+        resolve(value);
+      },
+      (err) => {
+        cleanup();
+        reject(err instanceof Error ? err : new Error(String(err)));
+      }
+    );
+  });
 }
 async function completeViaHostServer(options, request) {
   const server = options.server;
@@ -293,62 +330,29 @@ async function completeViaHostServer(options, request) {
     throw new HostCompletionError("Server service is not available in this OpenCode build");
   }
   const directory = request.directory ?? options.directory;
-  const callOptions = directory !== void 0 ? { directory } : {};
   const timeoutMs = options.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
-  const deadline = Date.now() + timeoutMs;
-  const signal = request.signal;
-  const created = await server.RequestAsync(
-    "POST",
-    "/api/session",
-    { title: options.sessionTitle ?? SESSION_TITLE },
-    { ...callOptions }
-  );
-  if (!created.ok) {
-    throw new HostCompletionError(describeFailure("create optimization session", created));
+  const callOptions = {
+    ...directory !== void 0 ? { directory } : {},
+    // Server-side per-request deadline, seconds, valid range 1..300.
+    timeout: Math.min(300, Math.max(1, Math.ceil(timeoutMs / 1e3)))
+  };
+  if (isAborted(request.signal)) throw new HostCompletionAbortError();
+  const body = { prompt: request.prompt };
+  if (request.providerId !== "" && request.modelId !== "") {
+    body.model = { id: request.modelId, providerID: request.providerId };
   }
-  const sessionId = extractSessionId(created.json);
-  if (sessionId === null) {
+  const pending = server.RequestAsync("POST", GENERATE_TEXT_PATH, body, callOptions);
+  const response = await withAbortAndTimeout(pending, timeoutMs, request.signal);
+  if (!response.ok) {
+    throw new HostCompletionError(describeFailure("generate text", response));
+  }
+  const text = extractGeneratedText(response.json);
+  if (text === null) {
     throw new HostCompletionError(
-      "Server did not return a session id when creating the optimization session"
+      "Server did not return generated text for the optimization request"
     );
   }
-  const promptResponse = await server.RequestAsync(
-    "POST",
-    `/api/session/${encodeURIComponent(sessionId)}/prompt`,
-    {
-      model: { providerID: request.providerId, modelID: request.modelId },
-      parts: [{ type: "text", text: request.prompt }]
-    },
-    { ...callOptions, timeout: PROMPT_CALL_TIMEOUT_SECONDS }
-  );
-  if (!promptResponse.ok) {
-    throw new HostCompletionError(describeFailure("send prompt", promptResponse));
-  }
-  const immediate = extractAssistantText(promptResponse.json);
-  if (immediate !== null) return immediate;
-  const pollIntervalMs = options.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS;
-  for (; ; ) {
-    if (isAborted(signal)) throw new HostCompletionAbortError();
-    if (Date.now() > deadline) {
-      throw new HostCompletionTimeoutError(
-        `Model request timed out after ${Math.round(timeoutMs / 1e3)}s`,
-        timeoutMs
-      );
-    }
-    await sleep(pollIntervalMs);
-    if (isAborted(signal)) throw new HostCompletionAbortError();
-    const poll = await server.RequestAsync(
-      "GET",
-      `/api/session/${encodeURIComponent(sessionId)}/message`,
-      void 0,
-      { ...callOptions }
-    );
-    if (!poll.ok) {
-      throw new HostCompletionError(describeFailure("poll session messages", poll));
-    }
-    const text = extractAssistantText(poll.json);
-    if (text !== null) return text;
-  }
+  return text;
 }
 
 // gui/src/host-signals.ts

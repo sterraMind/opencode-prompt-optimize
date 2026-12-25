@@ -1,8 +1,9 @@
 # OpenCode Desktop GUI plugin manifest - contract 1.22 (flat keys).
 #
-# capabilities: "server-write" is required for the two POST calls the plugin
-# makes through Server.RequestAsync (create isolated session, send prompt).
-# Reading composer text, model list and polling messages need no capability.
+# capabilities: "server-write" is required for the single POST call the
+# plugin makes through Server.RequestAsync (the stateless
+# /api/experimental/generate/text request). Reading composer text and the
+# model list need no capability.
 id = "opencode-prompt-optimizer"
 name = "OpenCode Prompt Optimizer"
 version = "1.0.0"

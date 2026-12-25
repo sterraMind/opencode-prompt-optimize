@@ -8,10 +8,10 @@
  * The composer pill (AddComposerPill), the command palette entries
  * (AddCommand) and the settings page (AddSettingsPage) drive
  * `GuiController`, which owns cancellation, stale write-back protection
- * and undo. Model calls go through the host Server service in an ISOLATED
- * session (src/host-completion.ts): the user's active session is never
- * touched, no credentials are read or stored, and draft text is never
- * logged.
+ * and undo. Model calls go through the host Server service as a single
+ * stateless generate/text request (src/host-completion.ts): no session is
+ * created, the user's active session is never touched, no credentials are
+ * read or stored, and draft text is never logged.
  */
 
 import plugin from "@opencode/plugin";

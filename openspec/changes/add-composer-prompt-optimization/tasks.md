@@ -64,14 +64,6 @@
 - [ ] 9.1 在 GitHub（sterraMind）创建仓库并推送，打 `v1.1.0` 标签；用 `gh repo view` 与 `git ls-remote --tags` 验证
 - [ ] 9.2 发布到 npm：确认包名（`opencode-prompt-optimizer` 已被占用，需改用作用域包名）、`package.json` 增加非私有的发布配置与 `./gui-experimental` 导出、执行 `npm publish` 后用 `npm view` 验证
 
-## 8. 界面语言与安装脚本
-
-- [x] 8.1 新增 `gui/src/i18n.ts` 作为界面文案唯一来源，内置英文与简体中文两套消息，覆盖按钮、菜单、命令、设置页与错误提示；`scripts/gen-locales.mjs` 生成 `gui/locales/en.json` 与 `zh.json`，`gui/test/i18n.test.ts` 验证两种语言键集合一致且与 json 文件同步
-- [x] 8.2 监听宿主 `I18n.Changed`，切换界面语言时撤销并用新语言重新注册按钮、命令与设置页；模型适配器错误改为携带稳定错误码，经翻译键输出本地化文案；用 `gui/test/init-wiring.test.ts` 与 `gui/test/gui-controller.test.ts` 覆盖
-- [x] 8.3 新增 `scripts/install-plugin.mjs`，把 `plugin.toml`、`init.js`、`locales/`、`icons/` 复制到 Desktop 数据目录 `plugins/opencode-prompt-optimizer/`，支持 `--target` 与 `--remove`；验证安装目录 18 个文件 132449 字节，低于 16 MiB / 512 文件上限
-- [x] 8.4 更新 `README.md`（1.1.0）、`doc/installation.md`（1.0.5）、`doc/configuration.md`（1.3.0），区分 Desktop 界面插件安装位置与服务器插件登记；运行 `openspec validate --strict` 校验
-- [ ] 8.5 发版准备：创建 GitHub 仓库（sterraMind）、确定 npm 包名并登录 npm，发布 1.1.0
-
 ## Workflow follow-up
 
 - 满足评审要求后运行 `openspec archive add-composer-prompt-optimization` 并验证归档结果。

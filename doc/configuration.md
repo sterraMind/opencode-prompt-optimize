@@ -1,6 +1,6 @@
 # 配置文档
 
-**版本**: 1.1.0  
+**版本**: 1.2.0  
 **最后更新**: 2026-12-25
 
 ## 概述
@@ -101,7 +101,11 @@ interface ModelConfig {
 
 配置写入宿主 Store 服务的 `modelConfig`（`plugin.toml` 中的 `[[stores]]` 声明），因此跨窗口同步、重启后保留；其他窗口修改配置时，本窗口通过 `StoreValue.Changed` 信号自动重新应用。
 
-### 调用流程
+## 调用流程
+
+Desktop 界面（`gui/init.js`）与 Web / TUI（`gui/index.ts` 服务端插件）使用同一套纯逻辑模块，但调用通道不同。
+
+### Desktop 界面（GUI 插件）
 
 1. **模型目录**：`Models.List()`；列表为空时报错 "No models available. Configure models in OpenCode settings."
 2. **模型解析**：`composer` 模式取 `Composer.Model()`，未选模型报 "No model selected. Please choose a model first."；`custom` 模式取 `customModel`，未设置报 "Custom model is enabled, but no valid custom model is selected."
@@ -114,6 +118,18 @@ interface ModelConfig {
 - 插件不读取、不存储任何 API 密钥或凭据，也不把草稿写入日志
 - 整体超时 120 秒，超时后报 "Model call timed out"，与"模型不可用""无可用模型""已取消"是不同的错误消息
 - 切换会话时进行中的优化会被取消，撤销栈清空，避免上一个会话的结果写回新会话的输入框
+
+### Web 与 TUI（服务端插件）
+
+`gui/index.ts` 是服务端入口，OpenCode 服务器加载后通过 `ctx.command.transform` 注册 `/optimize` 命令，Web 页面与 TUI 都能看到并调用：
+
+```bash
+/optimize 请制作一只鹈鹕骑自行车的 SVG 动画
+```
+
+- 服务端插件用 `ctx.experimental.generate.text` 做无状态生成，不创建会话、不写会话历史；`ctx.options.model` 或 `modelMode: "custom"` 可指定优化模型，未指定时使用服务器默认模型
+- 结果通过 `ctx.session.prompt({ resume: false })` 写回当前会话的收件箱，**不会**自动启动 Agent；用户确认后再手动发送
+- 服务端入口读取项目上下文（`AGENTS.md`、`README*`、顶层目录、`doc/`、`docs/` 与 @ 提及文件），排除规则与 Desktop 一致
 
 ## 安装与试运行
 
@@ -183,3 +199,4 @@ opencode-desktop --plugin-hot
 |------|------|------|
 | 1.0.0 | 2026-12-24 | 首版：扁平清单与 `server-write` 能力、`plugin.defineWindow` 入口、上下文开关、模型选择与隔离会话调用流程、超时与模型选择错误说明 |
 | 1.1.0 | 2026-12-25 | 新增模型选择模式（composer / custom）、Settings → Prompt Optimizer 设置页、Store 持久化 `modelConfig`、custom 模型不回退规则与错误文案、入口改为打包后的 `init.js` |
+| 1.2.0 | 2026-12-25 | 新增服务端入口 `gui/index.ts`，Web 与 TUI 通过 `/optimize` 命令调用；结果写回当前会话收件箱且不自动启动 Agent；服务端上下文收集包含 `doc/`、`docs/` 与 @ 提及文件 |

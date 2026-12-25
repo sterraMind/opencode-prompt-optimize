@@ -1,6 +1,6 @@
 # 安装指南
 
-**版本**: 1.0.3  
+**版本**: 1.0.4  
 **最后更新**: 2026-12-25
 
 ## 概述
@@ -58,6 +58,29 @@ opencode-desktop --plugin-hot
 ### 2. 重启 Desktop
 
 关闭并重启 OpenCode Desktop，插件将自动加载。
+
+### 3. Web 与 TUI 端
+
+同一个插件目录同时提供 Desktop 界面与 Web / TUI 命令：登记到 `plugins` 数组后，OpenCode 服务器会加载 `gui/index.ts` 服务端入口并注册 `/optimize` 命令，Web 页面与 TUI 输入框都能用：
+
+```bash
+/optimize 请制作一只鹈鹕骑自行车的 SVG 动画
+```
+
+结果写回当前会话的收件箱，不会自动启动 Agent。需要指定优化模型时，在 `opencode.json` 的插件选项中配置：
+
+```json
+{
+  "plugins": [
+    {
+      "package": "/absolute/path/to/gui",
+      "options": { "modelMode": "custom", "model": "providerID/modelID" }
+    }
+  ]
+}
+```
+
+不配置时使用服务器默认模型。
 
 ### 3. 能力声明
 
@@ -158,3 +181,4 @@ export const DEFAULT_CONTEXT_CONFIG: ContextConfig = {
 | 1.0.1 | 2026-12-24 | 补充插件目录 16 MiB / 512 文件 / 2 MiB 单文件上限与依赖外置要求；开发依赖迁至项目根目录 |
 | 1.0.2 | 2026-12-24 | 上下文收集改用宿主 Workspace 服务，移除 `node:fs` 与 `node:path` 依赖；入口改为 esbuild 打包的 CommonJS `init.js`，新增 `pnpm build` |
 | 1.0.3 | 2026-12-25 | 新增 Settings → Prompt Optimizer 设置页与模型选择模式说明（composer / custom），custom 模型不回退规则与错误文案 |
+| 1.0.4 | 2026-12-25 | 新增 Web / TUI 端 `/optimize` 命令说明与插件选项（`modelMode`、`model`）配置方式；结果写回收件箱且不自动启动 Agent |

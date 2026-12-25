@@ -36,6 +36,38 @@ __export(init_exports, {
 });
 module.exports = __toCommonJS(init_exports);
 var import_plugin = __toESM(require("@opencode/plugin"), 1);
+var ui = __toESM(require("@opencode/ui"), 1);
+
+// gui/src/model-config.ts
+function parseModelRef(ref) {
+  if (typeof ref !== "string") return null;
+  const slash = ref.indexOf("/");
+  if (slash <= 0 || slash === ref.length - 1) return null;
+  const providerId = ref.slice(0, slash).trim();
+  const modelId = ref.slice(slash + 1).trim();
+  if (providerId === "" || modelId === "") return null;
+  return { providerId, modelId };
+}
+function formatModelRef(ref) {
+  return `${ref.providerId}/${ref.modelId}`;
+}
+function normalizeModelConfig(value) {
+  if (typeof value !== "object" || value === null) return null;
+  const raw = value;
+  if (raw.mode !== "composer" && raw.mode !== "custom") return null;
+  if (raw.customModel !== void 0 && typeof raw.customModel !== "string") return null;
+  const customModel = typeof raw.customModel === "string" ? raw.customModel.trim() : "";
+  return { mode: raw.mode, customModel };
+}
+function configFromOptions(options) {
+  const opts = options ?? {};
+  const mode = opts.modelMode === "custom" ? "custom" : "composer";
+  const customModel = typeof opts.model === "string" ? opts.model.trim() : "";
+  return { mode, customModel };
+}
+function resolveModelConfig(options, stored) {
+  return normalizeModelConfig(stored) ?? configFromOptions(options);
+}
 
 // gui/src/model-adapter.ts
 var NoModelsAvailableError = class extends Error {
@@ -60,6 +92,26 @@ var ModelUnavailableError = class extends Error {
     this.modelId = modelId;
   }
 };
+var CustomModelNotConfiguredError = class extends Error {
+  constructor() {
+    super(
+      'Custom model is enabled, but no valid custom model is selected. Choose one in Settings -> Prompt Optimizer, or turn off "Use a custom model".'
+    );
+    this.name = "CustomModelNotConfiguredError";
+  }
+};
+var CustomModelUnavailableError = class extends Error {
+  constructor(providerId, modelId) {
+    super(
+      `Custom model ${modelId} (${providerId}) is not available. Pick another custom model in Settings -> Prompt Optimizer.`
+    );
+    __publicField(this, "providerId");
+    __publicField(this, "modelId");
+    this.name = "CustomModelUnavailableError";
+    this.providerId = providerId;
+    this.modelId = modelId;
+  }
+};
 function isTimeoutError(err) {
   if (!(err instanceof Error)) return false;
   return err.name === "HostCompletionTimeoutError" || err.name === "TimeoutError" || /timed?\s?out|timeout/i.test(err.message);
@@ -68,7 +120,7 @@ function isAbortError(err) {
   return err instanceof Error && err.name === "AbortError";
 }
 function describeError(err) {
-  if (err instanceof NoModelsAvailableError || err instanceof ModelNotSelectedError || err instanceof ModelUnavailableError) {
+  if (err instanceof NoModelsAvailableError || err instanceof ModelNotSelectedError || err instanceof ModelUnavailableError || err instanceof CustomModelNotConfiguredError || err instanceof CustomModelUnavailableError) {
     return err.message;
   }
   if (isAbortError(err)) return "Model call was cancelled.";
@@ -82,10 +134,12 @@ var ModelAdapter = class {
   constructor(options) {
     __publicField(this, "catalog");
     __publicField(this, "completion");
-    /** Model currently selected in the composer; takes precedence. */
+    /** Model currently selected in the composer. */
     __publicField(this, "composerModel", null);
-    /** Explicit selection via setModel(); used when the composer has none. */
-    __publicField(this, "explicitModel", null);
+    /** Selection mode; "composer" uses the composer model, "custom" uses customModel. */
+    __publicField(this, "mode", "composer");
+    /** Parsed custom model; null when unset or unparseable. */
+    __publicField(this, "customModel", null);
     this.catalog = options.catalog;
     this.completion = options.completion;
   }
@@ -97,13 +151,20 @@ var ModelAdapter = class {
   setComposerModel(model) {
     this.composerModel = model !== null && model !== void 0 && typeof model.providerId === "string" && model.providerId !== "" ? { providerId: model.providerId, modelId: model.modelId } : null;
   }
-  /** Explicitly select a model (fallback when the composer has none). */
-  setModel(providerId, modelId) {
-    this.explicitModel = { providerId, modelId };
+  /** Apply the persisted model configuration (Settings page / plugin options). */
+  setConfig(config) {
+    this.mode = config.mode === "custom" ? "custom" : "composer";
+    this.customModel = this.mode === "custom" ? parseModelRef(config.customModel) : null;
   }
-  /** Selection precedence: composer selection first, then explicit setModel. */
+  getMode() {
+    return this.mode;
+  }
+  /**
+   * Selected model for the active mode. In custom mode this is the
+   * configured custom model (never the composer model); null when unset.
+   */
   getSelectedModel() {
-    return this.composerModel ?? this.explicitModel;
+    return this.mode === "custom" ? this.customModel : this.composerModel;
   }
   /** List the models configured in the host. */
   async listModels() {
@@ -112,7 +173,7 @@ var ModelAdapter = class {
   /** Check whether a model is present in the host catalog. */
   async isModelAvailable(providerId, modelId) {
     const models = await this.listModels();
-    return models.some((m) => m.providerId === providerId && m.id === modelId);
+    return models.some((m) => m.providerId === providerId && m.modelId === modelId);
   }
   /**
    * Run the optimization for `prompt` through the configured model.
@@ -125,14 +186,25 @@ var ModelAdapter = class {
       if (models.length === 0) {
         throw new NoModelsAvailableError();
       }
-      const model = this.getSelectedModel();
-      if (model === null) {
-        throw new ModelNotSelectedError();
+      let model;
+      if (this.mode === "custom") {
+        if (this.customModel === null) {
+          throw new CustomModelNotConfiguredError();
+        }
+        model = this.customModel;
+      } else {
+        model = this.composerModel;
+        if (model === null) {
+          throw new ModelNotSelectedError();
+        }
       }
       const available = models.some(
-        (m) => m.providerId === model.providerId && m.id === model.modelId
+        (m) => m.providerId === model.providerId && m.modelId === model.modelId
       );
       if (!available) {
+        if (this.mode === "custom") {
+          throw new CustomModelUnavailableError(model.providerId, model.modelId);
+        }
         throw new ModelUnavailableError(model.providerId, model.modelId);
       }
       const text = await this.completion.complete(
@@ -436,6 +508,12 @@ var GuiController = class {
   canUndo() {
     return !this.undoStack.isEmpty();
   }
+  notify() {
+    try {
+      this.deps.onStateChange?.();
+    } catch {
+    }
+  }
   /**
    * Start an optimization for the current composer draft.
    * Returns false when one is already running or the draft is empty.
@@ -450,6 +528,7 @@ var GuiController = class {
     this.lastError = null;
     this.editedWhileRunning = false;
     this.status = "running";
+    this.notify();
     const controller = new AbortController();
     this.abort = controller;
     void this.run(op, controller.signal);
@@ -464,18 +543,47 @@ var GuiController = class {
     if (cancelled !== null) this.activeOp = cancelled;
     this.status = "cancelled";
     this.abort?.abort();
+    this.notify();
   }
   /**
    * Composer text changed. While an operation runs this marks it stale so
-   * a late result can never overwrite the user's new text.
+   * a late result can never overwrite the user's new text. Outside a run,
+   * any edit returns the pill to its idle state.
    */
   onComposerTextChanged() {
     if (this.selfWriting) return;
-    if (this.status === "running") this.editedWhileRunning = true;
+    if (this.status === "running") {
+      this.editedWhileRunning = true;
+      return;
+    }
+    if (this.status !== "idle") {
+      this.status = "idle";
+      this.lastError = null;
+      this.notify();
+    }
   }
   /** The prompt was submitted while running: treat it as a cancellation. */
   onSubmitted() {
     if (this.status === "running") this.cancel();
+  }
+  /**
+   * The active session changed (or the routed session became undefined).
+   * Cancels any in-flight run, drops its late result, clears undo history
+   * and returns to idle so nothing from the previous session leaks into
+   * the new one's composer.
+   */
+  onSessionChanged() {
+    const running = this.activeOp;
+    if (running !== null) this.cancelledOpIds.add(running.id);
+    this.abort?.abort();
+    this.abort = null;
+    this.activeOp = null;
+    this.latestOpId = null;
+    this.undoStack.clear();
+    this.status = "idle";
+    this.lastError = null;
+    this.editedWhileRunning = false;
+    this.notify();
   }
   /** Restore the original draft text of the last successful optimization. */
   undo() {
@@ -484,6 +592,7 @@ var GuiController = class {
     this.markSelfWrite(original);
     if (this.status !== "running") this.status = "idle";
     this.lastError = null;
+    this.notify();
     return original;
   }
   markSelfWrite(text) {
@@ -515,6 +624,7 @@ var GuiController = class {
       this.activeOp = failed;
       this.lastError = outcome.error ?? null;
       this.status = "failed";
+      this.notify();
       return;
     }
     const succeeded = transition(op, "succeeded");
@@ -526,11 +636,13 @@ var GuiController = class {
       this.latestOpId
     );
     if (!decision.write || this.editedWhileRunning) {
+      this.notify();
       return;
     }
     this.undoStack.push(succeeded);
     this.markSelfWrite(outcome.text ?? "");
     this.status = "succeeded";
+    this.notify();
   }
 };
 
@@ -703,8 +815,10 @@ function safe(fn) {
 var init_default = import_plugin.default.defineWindow((ctx) => {
   const composer = ctx.GetService("Composer");
   const models = ctx.GetService("Models");
+  const sessions = ctx.GetService("Sessions");
   const server = ctx.GetService("Server");
   const workspace = ctx.GetService("Workspace");
+  const store = ctx.GetService("Store");
   if (composer === void 0) {
     console.error("[prompt-optimizer] Composer service is not available");
     return;
@@ -717,9 +831,15 @@ var init_default = import_plugin.default.defineWindow((ctx) => {
     } catch {
     }
   };
+  const configStore = safe(
+    () => store?.Value("modelConfig", resolveModelConfig(ctx.options, void 0))
+  );
+  const refresh = ctx.CreateSignal();
+  let config = resolveModelConfig(ctx.options, safe(() => configStore?.Get()));
+  let pill;
   const adapter = new ModelAdapter({
     catalog: {
-      List: () => models === void 0 ? [] : models.List()
+      List: () => models === void 0 ? [] : safe(() => models.List()) ?? []
     },
     completion: {
       complete: (request) => completeViaHostServer(
@@ -734,6 +854,21 @@ var init_default = import_plugin.default.defineWindow((ctx) => {
       )
     }
   });
+  adapter.setConfig(config);
+  const applyConfig = (next) => {
+    config = next;
+    adapter.setConfig(next);
+    refresh.Fire();
+    pill?.Refresh();
+  };
+  const saveConfig = (next) => {
+    try {
+      configStore?.Set(next);
+    } catch (err) {
+      console.error("[prompt-optimizer] failed to save model configuration", err);
+    }
+    applyConfig(next);
+  };
   const controller = new GuiController({
     getComposerText: () => safe(() => composer.Text()) ?? "",
     setComposerText: (text) => {
@@ -755,6 +890,9 @@ var init_default = import_plugin.default.defineWindow((ctx) => {
         toastError("Optimization failed", result.error);
       }
       return result;
+    },
+    onStateChange: () => {
+      pill?.Refresh();
     }
   });
   const startOptimization = () => {
@@ -765,7 +903,81 @@ var init_default = import_plugin.default.defineWindow((ctx) => {
   };
   attachSignal(composer.TextChanged, () => controller.onComposerTextChanged());
   attachSignal(composer.Submitted, () => controller.onSubmitted());
-  ctx.AddComposerPill({
+  attachSignal(sessions?.RoutedChanged, () => controller.onSessionChanged());
+  attachSignal(models?.Changed, () => {
+    refresh.Fire();
+    pill?.Refresh();
+  });
+  attachSignal(configStore?.Changed, (stored) => {
+    applyConfig(resolveModelConfig(ctx.options, stored));
+  });
+  ctx.AddSettingsPage({
+    id: "opencode-prompt-optimizer",
+    title: "Prompt Optimizer",
+    description: "Choose which model rewrites your composer draft",
+    icon: "sparkles",
+    entries: [
+      {
+        id: "prompt-optimizer.use-custom-model",
+        title: "Use a custom model",
+        description: "When off, optimization uses the model selected in the composer."
+      },
+      {
+        id: "prompt-optimizer.custom-model",
+        title: "Custom model",
+        description: 'Used only when "Use a custom model" is on.'
+      }
+    ],
+    render: (view) => view.Memo(
+      "prompt-optimizer-settings",
+      `${configStore?.Version() ?? 0}:${refresh.Version()}`,
+      () => {
+        const current = config;
+        const catalog = safe(() => models?.List()) ?? [];
+        const options = catalog.map((m) => ({
+          value: formatModelRef({ providerId: m.providerId, modelId: m.modelId }),
+          label: `${m.name} (${m.providerId})`
+        }));
+        return ui.settingsList({ title: "Model" }, [
+          ui.settingsRow(
+            {
+              id: "prompt-optimizer.use-custom-model",
+              title: "Use a custom model",
+              description: "When off, optimization uses the model selected in the composer."
+            },
+            ui.switch({
+              checked: current.mode === "custom",
+              onChange: view.Handler((event) => {
+                saveConfig({
+                  mode: event.checked === true ? "custom" : "composer",
+                  customModel: config.customModel
+                });
+              })
+            })
+          ),
+          ui.settingsRow(
+            {
+              id: "prompt-optimizer.custom-model",
+              title: "Custom model",
+              description: "Used only when the switch above is on. A missing model is reported as an error and never replaced by the composer model."
+            },
+            ui.select({
+              value: current.customModel === "" ? void 0 : current.customModel,
+              placeholder: "Choose a model",
+              options,
+              disabled: current.mode !== "custom",
+              onChange: view.Handler((event) => {
+                if (typeof event.value === "string") {
+                  saveConfig({ mode: config.mode, customModel: event.value });
+                }
+              })
+            })
+          )
+        ]);
+      }
+    )
+  });
+  const pillHandle = ctx.AddComposerPill({
     id: "prompt-optimizer",
     order: 10,
     show: () => {
@@ -812,6 +1024,7 @@ var init_default = import_plugin.default.defineWindow((ctx) => {
       };
     }
   });
+  pill = pillHandle === void 0 ? void 0 : pillHandle;
   ctx.AddCommand({
     id: "prompt-optimizer.optimize",
     title: "Optimize Prompt",

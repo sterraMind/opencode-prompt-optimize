@@ -6,6 +6,8 @@ OpenCode 输入框提示词优化插件。Desktop 端通过 GUI 插件契约（`
 
 当前版本：**1.1.0**（语义化版本，遵循 MAJOR.MINOR.PATCH）
 
+仓库：https://github.com/sterraMind/opencode-prompt-optimize
+
 ## 功能
 
 - Desktop：输入框上方优化按钮，一键触发提示词改写
@@ -46,13 +48,30 @@ node scripts/gen-locales.mjs   # 由 gui/src/i18n.ts 重新生成 gui/locales/*.
 
 ## 安装
 
-```bash
-pnpm build
-node scripts/install-plugin.mjs   # 安装到 Desktop 数据目录的 plugins/<id>/
+### 从 npm 安装（推荐，一次装上三端）
+
+在 `~/.config/opencode/opencode.json`（或项目的 `.opencode/opencode.json`）的 `plugins` 数组里加入包名：
+
+```json
+{
+  "plugins": ["@sterramind/opencode-prompt-optimizer"]
+}
 ```
 
-Web 与 TUI 端需要把插件目录登记到 `opencode.json` 的 `plugins` 数组。完整步骤、手动安装位置与故障排查见 [doc/installation.md](doc/installation.md)。
+OpenCode 会自动拉取并加载全部入口：Desktop 第一次加载时会弹确认框，确认后在 Settings → Extensions → Plugins 里可以看到「OpenCode Prompt Optimizer」；Web 与 TUI 直接使用 `/optimize <草稿>`。想固定版本可以写成 `"@sterramind/opencode-prompt-optimizer@1.1.0"`。
+
+### 从源码安装（开发调试）
+
+```bash
+git clone https://github.com/sterraMind/opencode-prompt-optimize.git
+cd opencode-prompt-optimize
+pnpm install
+pnpm build
+node scripts/install-plugin.mjs   # Desktop 界面插件：安装到 Desktop 数据目录的 plugins/<id>/
+```
+
+不走 npm 包名、只用源码目录时，Web 与 TUI 端需要把 `gui` 目录绝对路径登记到 `opencode.json` 的 `plugins` 数组。完整步骤、手动安装位置与故障排查见 [doc/installation.md](doc/installation.md)。
 
 ## 许可
 
-MIT
+MIT（见 [LICENSE](LICENSE)）

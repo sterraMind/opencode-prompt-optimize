@@ -1,13 +1,44 @@
 {
-  "name": "opencode-prompt-optimizer",
+  "name": "@sterramind/opencode-prompt-optimizer",
   "version": "1.1.0",
-  "private": true,
+  "description": "OpenCode prompt optimizer plugin: composer pill on Desktop, /optimize command on Web and TUI",
   "type": "module",
-  "description": "OpenCode Desktop composer prompt optimization plugin",
+  "main": "./gui/index.ts",
+  "exports": {
+    ".": "./gui/index.ts",
+    "./gui-experimental": "./gui/plugin.toml",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "gui",
+    "README.md",
+    "LICENSE"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
+  "keywords": [
+    "opencode",
+    "opencode-plugin",
+    "prompt",
+    "prompt-optimization"
+  ],
+  "author": "sterraMind",
+  "license": "MIT",
+  "homepage": "https://github.com/sterraMind/opencode-prompt-optimize",
+  "bugs": {
+    "url": "https://github.com/sterraMind/opencode-prompt-optimize/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/sterraMind/opencode-prompt-optimize.git"
+  },
   "scripts": {
     "test": "node --experimental-strip-types --test gui/test/*.test.ts",
     "typecheck": "tsc --noEmit",
-    "build": "esbuild gui/init.ts --bundle --platform=node --format=cjs --target=es2021 --external:@opencode/* --external:@rune/* --outfile=gui/init.js"
+    "build": "esbuild gui/init.ts --bundle --platform=node --format=cjs --target=es2021 --external:@opencode/* --external:@rune/* --outfile=gui/init.js",
+    "prepack": "npm run build"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",

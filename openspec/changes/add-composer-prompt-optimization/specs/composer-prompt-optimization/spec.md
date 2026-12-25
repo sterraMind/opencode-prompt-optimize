@@ -40,15 +40,23 @@
 
 ### Requirement: User-selected optimization model
 
-系统 SHALL 允许用户从 OpenCode 宿主模型目录中选择优化所用模型，并在未配置模型或所选模型不可用时显示明确错误，同时保持原草稿不变。
+系统 SHALL 允许用户选择优化所用模型：默认使用输入框当前选中的模型，用户也可以在设置页指定一个自定义模型并持久化保存。系统 SHALL NOT 在自定义模型缺失或失效时静默改用输入框模型，而应给出明确错误。
 
 #### Scenario: Select an optimization model
-- **WHEN** 用户在按钮菜单或配置中选择一个宿主模型
-- **THEN** 后续优化使用该模型，且会话输入框自身的模型选择不被强制更改
+- **WHEN** 用户在设置页（Settings → Prompt Optimizer）打开「Use a custom model」并选择一个宿主模型
+- **THEN** 后续优化使用该模型，配置写入宿主 Store 并跨窗口、跨重启保留
+
+#### Scenario: Use the composer model
+- **WHEN** 用户关闭「Use a custom model」开关
+- **THEN** 后续优化使用输入框当前选中的模型，会话输入框自身的模型选择不被强制更改
 
 #### Scenario: No available model
 - **WHEN** 宿主模型目录为空或所选模型不可用
-- **THEN** 系统提示用户配置可用模型并中止优化，输入框文本保持不变
+- **THEN** 系统提示用户配置可用模型并中止优化，输入框文本保持不变，且不回退到其他模型
+
+#### Scenario: Custom model not configured
+- **WHEN** 「Use a custom model」已打开但没有选择任何模型
+- **THEN** 系统提示需要选择模型或关闭该开关，输入框文本保持不变
 
 ### Requirement: Structured optimization output
 

@@ -1,7 +1,7 @@
 # 安装指南
 
-**版本**: 1.0.2  
-**最后更新**: 2026-12-24
+**版本**: 1.0.3  
+**最后更新**: 2026-12-25
 
 ## 概述
 
@@ -97,7 +97,7 @@ export const DEFAULT_CONTEXT_CONFIG: ContextConfig = {
 };
 ```
 
-详细配置说明见 [configuration.md](configuration.md)。
+模型选择不需要改代码：在 Desktop 的 Settings → **Prompt Optimizer** 中打开「Use a custom model」并选择模型即可；关闭该开关时使用输入框当前选中的模型。配置保存在宿主 Store 的 `modelConfig` 中，重启后保留。详细说明见 [configuration.md](configuration.md)。
 
 ## 回滚
 
@@ -134,7 +134,8 @@ export const DEFAULT_CONTEXT_CONFIG: ContextConfig = {
 ### 模型不可用
 
 - 确认 Desktop 已配置模型（Settings → Models）。未配置时插件提示 "No models available. Configure models in OpenCode settings."
-- 输入框当前选中的模型被移除时，插件提示 "Model ... is no longer available."，在输入框换一个模型后重试
+- 默认使用输入框当前选中的模型；输入框模型被移除时，插件提示 "Model ... is no longer available."，换一个模型后重试
+- 在 Settings → Prompt Optimizer 打开「Use a custom model」后，插件只使用所选模型；未选择模型时提示 "Custom model is enabled, but no valid custom model is selected."，模型失效时提示 "Custom model ... is not available."，插件不会自动回退到输入框模型
 - 插件不读取也不保存 API 密钥，所有模型调用复用宿主已配置的连接
 
 ### 优化超时或失败
@@ -156,3 +157,4 @@ export const DEFAULT_CONTEXT_CONFIG: ContextConfig = {
 | 1.0.0 | 2026-12-24 | 初始版本；按插件契约 1.22 修正：`plugins` 数组登记、`server-write` 单项能力、`--plugin-dir/--plugin-index/--plugin-hot` 说明、`plugin.defineWindow` 入口 |
 | 1.0.1 | 2026-12-24 | 补充插件目录 16 MiB / 512 文件 / 2 MiB 单文件上限与依赖外置要求；开发依赖迁至项目根目录 |
 | 1.0.2 | 2026-12-24 | 上下文收集改用宿主 Workspace 服务，移除 `node:fs` 与 `node:path` 依赖；入口改为 esbuild 打包的 CommonJS `init.js`，新增 `pnpm build` |
+| 1.0.3 | 2026-12-25 | 新增 Settings → Prompt Optimizer 设置页与模型选择模式说明（composer / custom），custom 模型不回退规则与错误文案 |

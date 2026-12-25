@@ -1,7 +1,7 @@
 # 配置文档
 
-**版本**: 1.0.0  
-**最后更新**: 2026-12-24
+**版本**: 1.1.0  
+**最后更新**: 2026-12-25
 
 ## 概述
 
@@ -16,9 +16,13 @@ id = "opencode-prompt-optimizer"
 name = "OpenCode Prompt Optimizer"
 version = "1.0.0"
 contract = "1.22"
-entry = "init.ts"
+entry = "init.js"
 description = "Optimize the composer draft into a structured prompt"
 capabilities = ["server-write"]
+
+# 插件配置存放位置（Store 服务），用于保存模型选择
+[[stores]]
+name = "modelConfig"
 ```
 
 `capabilities` 是字符串数组。契约 1.22 的合法取值包括：`process`、`network`、`workspace-write`、`terminal`、`server-write`、`servers`、`secrets`、`embeds`、`windows`、`microphone`、`clipboard-read`、`power`、`server-rpc`、`shaders`。
@@ -34,17 +38,17 @@ capabilities = ["server-write"]
 
 ### 入口文件
 
-`entry = "init.ts"`。入口文件使用契约 1.22 的注册方式，默认导出 `plugin.defineWindow(...)`：
+`entry = "init.js"`。`gui/init.js` 由 `pnpm build`（esbuild）从 `gui/init.ts` 打包生成，是 CommonJS 文件，只 `require("@opencode/plugin")` 与 `require("@opencode/ui")`，不包含 `node:fs` 等 Node 内置模块——Desktop 插件沙箱不提供这些模块。入口默认导出 `plugin.defineWindow(...)`：
 
 ```ts
 import plugin from "@opencode/plugin";
 
 export default plugin.defineWindow((ctx) => {
-  // ctx.AddComposerPill / ctx.AddCommand / ctx.GetService(...)
+  // ctx.AddComposerPill / ctx.AddCommand / ctx.AddSettingsPage / ctx.GetService(...)
 });
 ```
 
-不是导出 `init` 函数，也不存在全局 `__PLUGIN_CONTEXT__` 对象。`@opencode/plugin` 由宿主在运行时提供，本仓库不安装该依赖；类型检查用 `gui/src/host-types.d.ts` 中的环境声明（ambient module declaration）满足。
+不是导出 `init` 函数，也不存在全局 `__PLUGIN_CONTEXT__` 对象。`@opencode/plugin` 与 `@opencode/ui` 由宿主在运行时提供，本仓库不安装这两个依赖；类型检查用 `gui/src/host-types.d.ts` 中的环境声明（ambient module declaration）满足。
 
 ## 上下文收集配置
 
@@ -75,18 +79,41 @@ interface ContextConfig {
 
 ## 模型选择与调用
 
-插件使用 OpenCode Desktop 已配置的模型，模型调用全部走宿主的 Server 服务：
+插件不自带模型、不读取凭据，所有模型调用都复用宿主已配置的连接。
 
-1. **模型列表**：从 `Models.List()` 获取可用模型；列表为空时报错 "No models available. Configure models in OpenCode settings."
-2. **模型选择**：优先使用输入框当前选中的模型（`Composer.Model()`），其次是显式选择（`setModel()`）；选中的模型不在列表中时报错 "Model ... is no longer available."
-3. **调用执行**：`Server.RequestAsync` 三步走——创建隔离会话 `POST /api/session`（标题 "Prompt Optimizer"）→ 发送提示词 `POST /api/session/{id}/prompt`（携带 `{ model: { providerID, modelID }, parts: [...] }`，超时 60 秒）→ 轮询 `GET /api/session/{id}/message` 直到出现助手消息文本。
+### 两种模型选择模式
+
+配置结构 `ModelConfig`（`gui/src/model-config.ts`）：
+
+```typescript
+interface ModelConfig {
+  mode: "composer" | "custom"; // composer 为默认值
+  customModel: string;          // "providerId/modelId"，仅 custom 模式使用
+}
+```
+
+| 模式 | 使用的模型 | 说明 |
+|------|-----------|------|
+| `composer`（默认） | 输入框当前选中的模型（`Composer.Model()`） | 不需要额外配置，切换输入框模型即切换优化模型 |
+| `custom` | 设置页选择的模型 | 与输入框模型解耦；未选择或模型不在目录中时报错，**不会**回退到输入框模型 |
+
+配置入口在 Desktop 的 Settings → **Prompt Optimizer** 页面（由 `ctx.AddSettingsPage` 注册，id 为 `opencode-prompt-optimizer`），包含一个开关「Use a custom model」和一个模型下拉框（选项来自 `Models.List()`，显示为 `模型名 (providerId)`）。
+
+配置写入宿主 Store 服务的 `modelConfig`（`plugin.toml` 中的 `[[stores]]` 声明），因此跨窗口同步、重启后保留；其他窗口修改配置时，本窗口通过 `StoreValue.Changed` 信号自动重新应用。
+
+### 调用流程
+
+1. **模型目录**：`Models.List()`；列表为空时报错 "No models available. Configure models in OpenCode settings."
+2. **模型解析**：`composer` 模式取 `Composer.Model()`，未选模型报 "No model selected. Please choose a model first."；`custom` 模式取 `customModel`，未设置报 "Custom model is enabled, but no valid custom model is selected."
+3. **可用性校验**：解析出的模型必须在 `Models.List()` 中，否则报 "Model ... is no longer available."（composer 模式）或 "Custom model ... is not available."（custom 模式）
+4. **调用执行**：`Server.RequestAsync` 三步走——创建隔离会话 `POST /api/session`（标题 "Prompt Optimizer"）→ 发送提示词 `POST /api/session/{id}/prompt`（携带 `{ model: { providerID, modelID }, parts: [...] }`，超时 60 秒）→ 轮询 `GET /api/session/{id}/message` 直到出现助手消息文本。
 
 要点：
 
 - 整个过程使用新创建的隔离会话，**从不**向用户当前活跃的会话发送消息
-- 插件不读取、不存储任何 API 密钥或凭据，所有调用复用宿主已配置的模型连接
-- 整体超时 120 秒，超时后报 "Model call timed out"，与"模型不可用""无可用模型"是三条不同的错误消息
-- 草稿文本不会被写入日志
+- 插件不读取、不存储任何 API 密钥或凭据，也不把草稿写入日志
+- 整体超时 120 秒，超时后报 "Model call timed out"，与"模型不可用""无可用模型""已取消"是不同的错误消息
+- 切换会话时进行中的优化会被取消，撤销栈清空，避免上一个会话的结果写回新会话的输入框
 
 ## 安装与试运行
 
@@ -135,7 +162,14 @@ opencode-desktop --plugin-hot
 
 - 确认 Desktop 已配置模型（Settings → Models）
 - 检查模型是否在 `Models.List()` 返回中
-- 确认输入框选中的模型仍然有效；失效时换模型重试
+- composer 模式下确认输入框选中的模型仍然有效；custom 模式下确认设置页选择的模型仍然有效
+- 提示 "Custom model is enabled, but no valid custom model is selected." 时，到 Settings → Prompt Optimizer 选择模型，或关闭「Use a custom model」开关
+
+### 设置页未出现
+
+- 确认 Desktop 版本支持 `AddSettingsPage`（契约 1.22）
+- 在 Desktop 设置界面搜索 "Prompt Optimizer"
+- 查看 Console 日志中是否有设置页注册错误
 
 ### 上下文收集失败
 
@@ -148,3 +182,4 @@ opencode-desktop --plugin-hot
 | 版本 | 日期 | 变更 |
 |------|------|------|
 | 1.0.0 | 2026-12-24 | 首版：扁平清单与 `server-write` 能力、`plugin.defineWindow` 入口、上下文开关、模型选择与隔离会话调用流程、超时与模型选择错误说明 |
+| 1.1.0 | 2026-12-25 | 新增模型选择模式（composer / custom）、Settings → Prompt Optimizer 设置页、Store 持久化 `modelConfig`、custom 模型不回退规则与错误文案、入口改为打包后的 `init.js` |

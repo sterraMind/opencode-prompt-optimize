@@ -1,6 +1,6 @@
 # 配置文档
 
-**版本**: 1.2.0  
+**版本**: 1.3.0  
 **最后更新**: 2026-12-25
 
 ## 概述
@@ -47,6 +47,8 @@ export default plugin.defineWindow((ctx) => {
   // ctx.AddComposerPill / ctx.AddCommand / ctx.AddSettingsPage / ctx.GetService(...)
 });
 ```
+
+`plugin.toml` 同目录下还有 `locales/en.json` 与 `locales/zh.json`（由 `node scripts/gen-locales.mjs` 从 `gui/src/i18n.ts` 生成，打包时一并打进 `init.js`，两份 json 供宿主与后续翻译工具读取）和 `icons/sparkles.svg`（按钮与设置页图标）。
 
 不是导出 `init` 函数，也不存在全局 `__PLUGIN_CONTEXT__` 对象。`@opencode/plugin` 与 `@opencode/ui` 由宿主在运行时提供，本仓库不安装这两个依赖；类型检查用 `gui/src/host-types.d.ts` 中的环境声明（ambient module declaration）满足。
 
@@ -131,6 +133,16 @@ Desktop 界面（`gui/init.js`）与 Web / TUI（`gui/index.ts` 服务端插件�
 - 结果通过 `ctx.session.prompt({ resume: false })` 写回当前会话的收件箱，**不会**自动启动 Agent；用户确认后再手动发送
 - 服务端入口读取项目上下文（`AGENTS.md`、`README*`、顶层目录、`doc/`、`docs/` 与 @ 提及文件），排除规则与 Desktop 一致
 
+## 界面语言
+
+界面文案由 `gui/src/i18n.ts` 统一管理，内置英文（`en`）与简体中文（`zh`）两套消息，覆盖输入框按钮、菜单、三个命令、设置页与全部错误提示。语言来源与切换行为：
+
+- 宿主的 `I18n` 服务按当前界面语言读取插件目录下的 `locales/<语言>.json`，找不到对应语言时回退到 `locales/en.json`；宿主没有 `I18n` 服务（旧版本）或查不到某个键时，插件用 `gui/src/i18n.ts` 内置的英文文案兜底，界面不会显示原始消息键
+- 监听 `I18n.Changed` 信号，切换语言时先撤销（Withdraw）已注册的按钮、命令与设置页，再用新语言重新注册，不需要重启 Desktop
+- 错误提示按错误类型映射到翻译键（`errorMessageKey`），带参数的消息用 `{{name}}` 占位符插值；没有对应翻译键的错误回退为英文原文
+
+新增或修改文案时只改 `gui/src/i18n.ts`，然后执行 `node scripts/gen-locales.mjs` 重新生成两份 json；单元测试 `gui/test/i18n.test.ts` 会检查两种语言的键集合一致。
+
 ## 安装与试运行
 
 ### 临时试运行
@@ -146,9 +158,12 @@ opencode-desktop --plugin-index
 opencode-desktop --plugin-hot
 ```
 
-### 正式登记
+### 正式安装
 
-在 `~/.config/opencode/opencode.json` 中登记插件目录（字符串数组）：
+Desktop 界面插件与服务器插件读取不同的位置，需要分别处理：
+
+- **Desktop 界面插件**：执行 `pnpm build` 后运行 `node scripts/install-plugin.mjs`，把 `plugin.toml`、`init.js`、`locales/`、`icons/` 复制到 Desktop 数据目录的 `plugins/opencode-prompt-optimizer/`（Windows 为 `%APPDATA%\rune-opencode.stable\plugins\`）。首次加载会出现信任确认弹窗。`--plugin-dir` 只对当次启动生效，不是正式安装方式。
+- **服务器插件（Web / TUI 的 `/optimize` 命令）**：在 `~/.config/opencode/opencode.json` 的 `plugins` 数组中登记插件目录（字符串数组），然后重启正在提供服务的 OpenCode 服务器进程：
 
 ```json
 {
@@ -158,7 +173,7 @@ opencode-desktop --plugin-hot
 }
 ```
 
-重启 Desktop 后生效。
+安装位置表与故障排查见 [installation.md](installation.md)。
 
 ### 回滚
 
@@ -200,3 +215,4 @@ opencode-desktop --plugin-hot
 | 1.0.0 | 2026-12-24 | 首版：扁平清单与 `server-write` 能力、`plugin.defineWindow` 入口、上下文开关、模型选择与隔离会话调用流程、超时与模型选择错误说明 |
 | 1.1.0 | 2026-12-25 | 新增模型选择模式（composer / custom）、Settings → Prompt Optimizer 设置页、Store 持久化 `modelConfig`、custom 模型不回退规则与错误文案、入口改为打包后的 `init.js` |
 | 1.2.0 | 2026-12-25 | 新增服务端入口 `gui/index.ts`，Web 与 TUI 通过 `/optimize` 命令调用；结果写回当前会话收件箱且不自动启动 Agent；服务端上下文收集包含 `doc/`、`docs/` 与 @ 提及文件 |
+| 1.3.0 | 2026-12-25 | 新增「界面语言」一节（中英文双语、语言切换即时重注册、locales 生成流程）；「正式登记」改为「正式安装」，区分 Desktop 界面插件安装脚本与服务器插件登记；入口文件补充 `locales/` 与 `icons/` |

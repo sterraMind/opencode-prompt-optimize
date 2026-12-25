@@ -1,11 +1,11 @@
 # 安装指南
 
-**版本**: 1.0.4  
+**版本**: 1.0.5  
 **最后更新**: 2026-12-25
 
 ## 概述
 
-OpenCode Prompt Optimizer 是 OpenCode Desktop 的 GUI 插件（插件契约 1.22），提供输入框提示词优化功能。插件只在清单中声明一项能力 `server-write`，用于向本地 OpenCode 服务器发送优化请求（在隔离会话中运行）；不请求外部网络、密钥或文件系统写入权限，也不会读取或存储任何凭据。上下文收集通过宿主的 `Workspace` 服务只读完成，不使用 `node:fs`、`node:path` 等 Node 内置模块。
+OpenCode Prompt Optimizer 是 OpenCode Desktop 的 GUI 插件（插件契约 1.22），提供输入框提示词优化功能。插件只在清单中声明一项能力 `server-write`，用于向本地 OpenCode 服务器发送无状态的文本生成请求（`/api/experimental/generate/text`，不创建会话）；不请求外部网络、密钥或文件系统写入权限，也不会读取或存储任何凭据。上下文收集通过宿主的 `Workspace` 服务只读完成，不使用 `node:fs`、`node:path` 等 Node 内置模块。
 
 ## 系统要求
 
@@ -39,9 +39,43 @@ opencode-desktop --plugin-hot
 
 ## 正式安装
 
-### 1. 登记插件
+Desktop 与服务器读取的是**两套不同的插件目录**，`opencode.json` 的 `plugins` 数组只登记服务器（Web / TUI）插件，Desktop 界面插件不会因为它而加载。
 
-编辑 OpenCode 配置文件 `~/.config/opencode/opencode.json`，把插件目录的绝对路径加入 `plugins` 数组：
+### 方式 A：用安装脚本装进 Desktop（推荐）
+
+```bash
+pnpm build
+node scripts/install-plugin.mjs
+```
+
+脚本把构建产物复制到 Desktop 数据目录下的 `plugins/<id>/`：
+
+```
+%APPDATA%\rune-opencode.stable\plugins\opencode-prompt-optimizer\
+```
+
+脚本会跳过 `test/`、`tsconfig.json` 与 `*.tsbuildinfo`（16 MiB / 512 文件上限按整目录计算）。复制完成后重启 Desktop 即可加载，无需 `--plugin-dir`。
+
+卸载：把该目录移入回收站（或 `node scripts/install-plugin.mjs --remove` 删除），然后重启 Desktop。
+
+**首次加载的信任确认**：除 `--plugin-dir` 之外的安装位置，Desktop 在第一次加载时会询问是否信任，需在提示中确认。
+
+### 方式 B：手动复制到 Desktop 插件目录
+
+Desktop 按以下位置扫描 GUI 插件（目录内必须有 `plugin.toml`）：
+
+| 位置 | 作用 |
+|------|------|
+| `--plugin-dir <folder>` | 仅本次启动生效 |
+| `<data>/plugins/<id>/`（Windows 为 `%APPDATA%\rune-opencode.stable\plugins\<id>`） | 永久安装（推荐） |
+| `~/.config/opencode/plugins/<id>/` | 永久安装；注意该目录也会被服务器当作服务器插件扫描，只含 GUI 文件时服务器可能无法加载 |
+| `<config>/plugins-override/<id>/` | 覆盖同名内置插件，首次运行需确认 |
+
+复制完成后，关闭并重启 OpenCode Desktop，插件将自动加载。
+
+### 1. 登记服务器插件（Web / TUI 需要）
+
+Desktop 界面插件由上面的目录扫描加载；Web 页面与 TUI 输入框的 `/optimize` 命令需要 OpenCode 服务器加载 `index.ts`。编辑配置文件 `~/.config/opencode/opencode.json`，把插件目录的绝对路径加入 `plugins` 数组：
 
 ```json
 {
@@ -55,9 +89,10 @@ opencode-desktop --plugin-hot
 
 **Windows 用户**：配置文件路径为 `%USERPROFILE%\.config\opencode\opencode.json`。
 
-### 2. 重启 Desktop
+### 2. 重启服务与 Desktop
 
-关闭并重启 OpenCode Desktop，插件将自动加载。
+- 重启 OpenCode Desktop 以加载界面插件。
+- 服务器端命令由服务器进程加载。若 `/optimize` 未出现，重启正在提供服务的 `opencode serve` 进程。
 
 ### 3. Web 与 TUI 端
 
@@ -90,7 +125,7 @@ opencode-desktop --plugin-hot
 capabilities = ["server-write"]
 ```
 
-原因：优化请求通过 `Server.RequestAsync` 以 POST 方式发给本地 OpenCode 服务器——先创建一个名为 "Prompt Optimizer" 的隔离会话，再向该隔离会话发送提示词并轮询结果。按契约 1.22，非 GET/HEAD 请求需要 `server-write` 能力；读取输入框文本、读取模型列表和 GET 轮询都不需要能力声明。契约 1.22 没有交互式的逐能力授权弹窗，能力以清单声明为准；插件不声明 `network`、`secrets`、`workspace-write` 等权限。
+原因：优化请求通过 `Server.RequestAsync` 以 POST 方式发给本地 OpenCode 服务器的无状态接口 `/api/experimental/generate/text`——该请求只返回模型生成文本，不创建会话、不写入会话历史。按契约 1.22，非 GET/HEAD 请求需要 `server-write` 能力；读取输入框文本与读取模型列表都不需要能力声明。契约 1.22 没有交互式的逐能力授权弹窗，能力以清单声明为准；插件不声明 `network`、`secrets`、`workspace-write` 等权限。
 
 ## 验证安装
 
@@ -102,11 +137,12 @@ capabilities = ["server-write"]
 
 ### 检查功能
 
-1. 在任意会话中，输入框上方出现带星形图标的 "Optimize Prompt" 按钮
+1. 在任意会话中，输入框上方出现带星形图标的 "Optimize Prompt"（中文界面为「优化提示词」）按钮
 2. 点击按钮弹出菜单，选择 "Optimize" 后，当前草稿被发送到模型优化
 3. 优化完成后，输入框内容替换为结构化提示词；菜单中出现 "Undo"，可恢复原始草稿
 4. 优化进行中时菜单中有 "Cancel"；也可以直接编辑草稿或提交提示词，插件会检测到输入框变化并丢弃本次优化结果，不会覆盖你的输入
-5. 命令面板中还有 "Optimize Prompt"、"Cancel Optimization"、"Undo Optimization" 三个命令
+5. 命令面板中还有 "Optimize Prompt"、"Cancel Optimization"、"Undo Optimization" 三个命令（中文界面分别为「优化提示词」「取消优化」「撤销优化」）
+6. 界面文案跟随 Desktop 的界面语言：在 Settings → General 切换语言后，按钮、菜单、设置页与错误提示立即切换为中英文对应版本
 
 ## 配置
 
@@ -120,7 +156,7 @@ export const DEFAULT_CONTEXT_CONFIG: ContextConfig = {
 };
 ```
 
-模型选择不需要改代码：在 Desktop 的 Settings → **Prompt Optimizer** 中打开「Use a custom model」并选择模型即可；关闭该开关时使用输入框当前选中的模型。配置保存在宿主 Store 的 `modelConfig` 中，重启后保留。详细说明见 [configuration.md](configuration.md)。
+模型选择不需要改代码：在 Desktop 的 Settings → **Prompt Optimizer**（中文为「提示词优化器」）中打开「Use a custom model」（中文为「使用自定义模型」）并选择模型即可；关闭该开关时使用输入框当前选中的模型。配置保存在宿主 Store 的 `modelConfig` 中，重启后保留。详细说明见 [configuration.md](configuration.md)。
 
 ## 回滚
 
@@ -163,7 +199,7 @@ export const DEFAULT_CONTEXT_CONFIG: ContextConfig = {
 
 ### 优化超时或失败
 
-- 插件整体超时为 120 秒，超时后提示 "Model call timed out"，可重试
+- 单次模型请求默认超时 120 秒，超时后提示 "Model call timed out"（中文为「模型调用超时」），可重试
 - 检查本地 OpenCode 服务器状态与日志
 - 优化结果不理想时，尝试调整 `maxChars` 或换用更强的模型
 
@@ -182,3 +218,4 @@ export const DEFAULT_CONTEXT_CONFIG: ContextConfig = {
 | 1.0.2 | 2026-12-24 | 上下文收集改用宿主 Workspace 服务，移除 `node:fs` 与 `node:path` 依赖；入口改为 esbuild 打包的 CommonJS `init.js`，新增 `pnpm build` |
 | 1.0.3 | 2026-12-25 | 新增 Settings → Prompt Optimizer 设置页与模型选择模式说明（composer / custom），custom 模型不回退规则与错误文案 |
 | 1.0.4 | 2026-12-25 | 新增 Web / TUI 端 `/optimize` 命令说明与插件选项（`modelMode`、`model`）配置方式；结果写回收件箱且不自动启动 Agent |
+| 1.0.5 | 2026-12-25 | 明确 Desktop 与服务器两套插件目录：新增 `scripts/install-plugin.mjs` 安装脚本（复制到 `<data>/plugins/<id>/`）、手动安装位置表与首次信任确认说明；更正 Web/TUI 需服务器加载 `index.ts` 与 120 秒超时改为无状态单次请求说明 |

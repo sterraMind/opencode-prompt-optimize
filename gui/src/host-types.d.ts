@@ -1,5 +1,6 @@
 /**
- * Ambient types for the OpenCode host plugin module `@opencode/plugin`.
+ * Ambient types for the OpenCode host plugin modules `@opencode/plugin`
+ * and `@opencode/ui`.
  *
  * The runtime implementation is supplied by OpenCode Desktop (plugin
  * contract 1.22) at load time; it is deliberately NOT a package dependency
@@ -70,12 +71,77 @@ declare module "@opencode/plugin" {
     run?(input?: string): void | Promise<void>;
   }
 
+  /** Contribution handle returned by ctx.Add* (Withdraw / Refresh). */
+  export interface Contribution {
+    Withdraw(): void;
+    Refresh(): void;
+  }
+
+  /** Signal a plugin fires itself (`ctx.CreateSignal()`). */
+  export interface ScriptSignal<TArgs extends unknown[] = []> extends Signal<TArgs> {
+    Fire(...args: TArgs): void;
+    Version(): number;
+  }
+
+  /** A render callback receives this first. */
+  export interface View {
+    readonly dark: boolean;
+    readonly reducedMotion: boolean;
+    Memo(
+      key: string,
+      version: string | number,
+      build: () => unknown,
+    ): unknown;
+    Handler(
+      callback: (event: UiEvent) => void | Promise<void>,
+    ): (event: UiEvent) => void | Promise<void>;
+  }
+
+  /** Event handed to UI handlers (ui.switch / ui.select). */
+  export interface UiEvent {
+    kind: string;
+    key?: string;
+    checked?: boolean;
+    value?: string;
+    text?: string;
+    [key: string]: unknown;
+  }
+
+  /** Spec passed to ctx.AddSettingsPage. */
+  export interface SettingsPageSpec {
+    id: string;
+    title: string;
+    description?: string;
+    icon?: string;
+    about?: boolean;
+    entries?: Array<{ id: string; title: string; description?: string; keywords?: string }>;
+    render(view: View, props: { target?: string }): unknown;
+    renderActions?(view: View): unknown;
+  }
+
+  /** A global value saved by the host (`Store.Value`). */
+  export interface StoreValue<T> {
+    Get(): T;
+    Set(value: T): void;
+    Version(): number;
+    Changed: Signal<[T]>;
+  }
+
+  /** Host "Store" service: values the host saves for this plugin. */
+  export interface StoreService {
+    Value<T>(name: string, defaultValue: T): StoreValue<T>;
+  }
+
   /** Context object handed to the defineWindow callback (contract 1.22). */
   export interface PluginWindowContext {
     /** Register a pill in the composer toolbar. */
-    AddComposerPill(spec: ComposerPillSpec): void;
+    AddComposerPill(spec: ComposerPillSpec): Contribution | void;
     /** Register a command palette command. */
-    AddCommand(spec: CommandSpec): void;
+    AddCommand(spec: CommandSpec): Contribution | void;
+    /** Register a settings page. */
+    AddSettingsPage(spec: SettingsPageSpec): Contribution | void;
+    /** Create a plugin-fired signal (its Version() can drive a View.Memo). */
+    CreateSignal<TArgs extends unknown[] = []>(): ScriptSignal<TArgs>;
     /** Resolve a host service by name, e.g. "Composer", "Models", "Server". */
     GetService<T = unknown>(name: string): T | undefined;
     /** Plugin options from the manifest / host configuration. */
@@ -91,4 +157,60 @@ declare module "@opencode/plugin" {
 
   const plugin: PluginDefinition;
   export default plugin;
+}
+
+declare module "@opencode/ui" {
+  import type { UiEvent } from "@opencode/plugin";
+
+  export interface UiNode {
+    readonly __uiNode?: unknown;
+  }
+
+  export type UiHandler = (event: UiEvent) => void | Promise<void>;
+
+  export interface UiSelectOption {
+    value: string;
+    label: string;
+  }
+
+  export function settingsList(
+    props: { title?: string; catalog?: boolean; [key: string]: unknown },
+    rows: UiNode[],
+  ): UiNode;
+  export function settingsRow(
+    props: { id: string; title: string; description?: string; [key: string]: unknown },
+    control?: UiNode,
+  ): UiNode;
+  export function switchControl(props: {
+    checked: boolean;
+    disabled?: boolean;
+    onChange?: UiHandler;
+    [key: string]: unknown;
+  }): UiNode;
+  export { switchControl as switch };
+  export function select(props: {
+    value?: string;
+    placeholder?: string;
+    options: UiSelectOption[];
+    disabled?: boolean;
+    onChange?: UiHandler;
+    [key: string]: unknown;
+  }): UiNode;
+  export function text(
+    content: string | number,
+    props?: Record<string, unknown>,
+  ): UiNode;
+  export function col(
+    props: Record<string, unknown>,
+    children?: UiNode[],
+  ): UiNode;
+  export function row(
+    props: Record<string, unknown>,
+    children?: UiNode[],
+  ): UiNode;
+  export function button(props: {
+    text?: string;
+    onPress?: UiHandler;
+    [key: string]: unknown;
+  }): UiNode;
 }

@@ -91,9 +91,13 @@ export const EXCLUDED_PATTERNS: RegExp[] = [
   /auth/i,
 ];
 
-/** Model entry from the host's Models service. */
+/** Model entry from the host's Models service (contract 1.22 shape). */
 export interface ModelEntry {
-  id: string;
   providerId: string;
-  label?: string;
+  modelId: string;
+  name: string;
+  providerName?: string;
+  integration?: string;
+  free: boolean;
+  paid: boolean;
 }

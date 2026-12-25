@@ -2,9 +2,13 @@
  * Model adapter for the composer prompt optimizer.
  *
  * Responsibilities (task 3.2 of the contract-1.22 rewrite):
- * - Model selection precedence: the model selected in the composer
- *   (`Composer.Model()`, fed via `setComposerModel`) wins over an explicit
- *   `setModel()` selection.
+ * - Model selection follows the configured mode:
+ *   - "composer": the model selected in the composer (`Composer.Model()`,
+ *     fed via `setComposerModel`).
+ *   - "custom": the model configured in Settings -> Prompt Optimizer
+ *     (fed via `setConfig`). When the custom model is unset or not in the
+ *     host catalog, optimization fails with an explicit error and NEVER
+ *     falls back to the composer model.
  * - Empty model catalog is an explicit error (`NoModelsAvailableError`,
  *   message "No models available. Configure models in OpenCode settings.").
  * - Unavailable models and call timeouts produce distinct error messages.
@@ -16,6 +20,12 @@
  */
 
 import type { OptimizationResult, ModelEntry } from "./types.ts";
+import {
+  parseModelRef,
+  type ModelConfig,
+  type ModelMode,
+  type ModelRef,
+} from "./model-config.ts";
 
 /** Read-only view of the host "Models" service. */
 export interface ModelCatalogService {
@@ -49,7 +59,7 @@ export class NoModelsAvailableError extends Error {
   }
 }
 
-/** Thrown when no model has been selected yet. */
+/** Thrown when the composer mode is active and the composer has no model. */
 export class ModelNotSelectedError extends Error {
   constructor() {
     super("No model selected. Please choose a model first.");
@@ -57,7 +67,7 @@ export class ModelNotSelectedError extends Error {
   }
 }
 
-/** Thrown when the selected model is no longer in the catalog. */
+/** Thrown when the composer model is no longer in the catalog. */
 export class ModelUnavailableError extends Error {
   readonly providerId: string;
   readonly modelId: string;
@@ -72,6 +82,33 @@ export class ModelUnavailableError extends Error {
 
 /** Legacy alias kept for callers that referenced the old error name. */
 export const ModelNotFoundError = ModelUnavailableError;
+
+/** Thrown when custom mode is active but no valid custom model is set. */
+export class CustomModelNotConfiguredError extends Error {
+  constructor() {
+    super(
+      "Custom model is enabled, but no valid custom model is selected. " +
+        "Choose one in Settings -> Prompt Optimizer, or turn off \"Use a custom model\".",
+    );
+    this.name = "CustomModelNotConfiguredError";
+  }
+}
+
+/** Thrown when the configured custom model is not in the host catalog. */
+export class CustomModelUnavailableError extends Error {
+  readonly providerId: string;
+  readonly modelId: string;
+
+  constructor(providerId: string, modelId: string) {
+    super(
+      `Custom model ${modelId} (${providerId}) is not available. ` +
+        "Pick another custom model in Settings -> Prompt Optimizer.",
+    );
+    this.name = "CustomModelUnavailableError";
+    this.providerId = providerId;
+    this.modelId = modelId;
+  }
+}
 
 function isTimeoutError(err: unknown): boolean {
   if (!(err instanceof Error)) return false;
@@ -91,7 +128,9 @@ export function describeError(err: unknown): string {
   if (
     err instanceof NoModelsAvailableError ||
     err instanceof ModelNotSelectedError ||
-    err instanceof ModelUnavailableError
+    err instanceof ModelUnavailableError ||
+    err instanceof CustomModelNotConfiguredError ||
+    err instanceof CustomModelUnavailableError
   ) {
     return err.message;
   }
@@ -107,10 +146,12 @@ export class ModelAdapter {
   private readonly catalog: ModelCatalogService;
   private readonly completion: CompletionService;
 
-  /** Model currently selected in the composer; takes precedence. */
-  private composerModel: { providerId: string; modelId: string } | null = null;
-  /** Explicit selection via setModel(); used when the composer has none. */
-  private explicitModel: { providerId: string; modelId: string } | null = null;
+  /** Model currently selected in the composer. */
+  private composerModel: ModelRef | null = null;
+  /** Selection mode; "composer" uses the composer model, "custom" uses customModel. */
+  private mode: ModelMode = "composer";
+  /** Parsed custom model; null when unset or unparseable. */
+  private customModel: ModelRef | null = null;
 
   constructor(options: ModelAdapterOptions) {
     this.catalog = options.catalog;
@@ -132,14 +173,22 @@ export class ModelAdapter {
         : null;
   }
 
-  /** Explicitly select a model (fallback when the composer has none). */
-  setModel(providerId: string, modelId: string): void {
-    this.explicitModel = { providerId, modelId };
+  /** Apply the persisted model configuration (Settings page / plugin options). */
+  setConfig(config: ModelConfig): void {
+    this.mode = config.mode === "custom" ? "custom" : "composer";
+    this.customModel = this.mode === "custom" ? parseModelRef(config.customModel) : null;
   }
 
-  /** Selection precedence: composer selection first, then explicit setModel. */
-  getSelectedModel(): { providerId: string; modelId: string } | null {
-    return this.composerModel ?? this.explicitModel;
+  getMode(): ModelMode {
+    return this.mode;
+  }
+
+  /**
+   * Selected model for the active mode. In custom mode this is the
+   * configured custom model (never the composer model); null when unset.
+   */
+  getSelectedModel(): ModelRef | null {
+    return this.mode === "custom" ? this.customModel : this.composerModel;
   }
 
   /** List the models configured in the host. */
@@ -150,7 +199,7 @@ export class ModelAdapter {
   /** Check whether a model is present in the host catalog. */
   async isModelAvailable(providerId: string, modelId: string): Promise<boolean> {
     const models = await this.listModels();
-    return models.some((m) => m.providerId === providerId && m.id === modelId);
+    return models.some((m) => m.providerId === providerId && m.modelId === modelId);
   }
 
   /**
@@ -168,15 +217,26 @@ export class ModelAdapter {
         throw new NoModelsAvailableError();
       }
 
-      const model = this.getSelectedModel();
-      if (model === null) {
-        throw new ModelNotSelectedError();
+      let model: ModelRef | null;
+      if (this.mode === "custom") {
+        if (this.customModel === null) {
+          throw new CustomModelNotConfiguredError();
+        }
+        model = this.customModel;
+      } else {
+        model = this.composerModel;
+        if (model === null) {
+          throw new ModelNotSelectedError();
+        }
       }
 
       const available = models.some(
-        (m) => m.providerId === model.providerId && m.id === model.modelId,
+        (m) => m.providerId === model.providerId && m.modelId === model.modelId,
       );
       if (!available) {
+        if (this.mode === "custom") {
+          throw new CustomModelUnavailableError(model.providerId, model.modelId);
+        }
         throw new ModelUnavailableError(model.providerId, model.modelId);
       }
 

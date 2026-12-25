@@ -10,3 +10,7 @@ contract = "1.22"
 entry = "init.js"
 description = "Optimize the composer draft into a structured prompt"
 capabilities = ["server-write"]
+
+# The plugin saves the model configuration in a global Store value.
+[[stores]]
+name = "modelConfig"

@@ -37,6 +37,8 @@ export interface GuiControllerDeps {
   setComposerText(text: string): void;
   /** Run one optimization round; must respect `signal` for cancellation. */
   runOptimization(draft: string, signal: AbortSignal): Promise<RunOutcome>;
+  /** Called whenever the visible state may have changed (pill refresh). */
+  onStateChange?(): void;
 }
 
 export class GuiController {
@@ -85,6 +87,14 @@ export class GuiController {
     return !this.undoStack.isEmpty();
   }
 
+  private notify(): void {
+    try {
+      this.deps.onStateChange?.();
+    } catch {
+      // A refresh failure must never break the optimization flow.
+    }
+  }
+
   /**
    * Start an optimization for the current composer draft.
    * Returns false when one is already running or the draft is empty.
@@ -100,6 +110,7 @@ export class GuiController {
     this.lastError = null;
     this.editedWhileRunning = false;
     this.status = "running";
+    this.notify();
 
     const controller = new AbortController();
     this.abort = controller;
@@ -116,20 +127,50 @@ export class GuiController {
     if (cancelled !== null) this.activeOp = cancelled;
     this.status = "cancelled";
     this.abort?.abort();
+    this.notify();
   }
 
   /**
    * Composer text changed. While an operation runs this marks it stale so
-   * a late result can never overwrite the user's new text.
+   * a late result can never overwrite the user's new text. Outside a run,
+   * any edit returns the pill to its idle state.
    */
   onComposerTextChanged(): void {
     if (this.selfWriting) return;
-    if (this.status === "running") this.editedWhileRunning = true;
+    if (this.status === "running") {
+      this.editedWhileRunning = true;
+      return;
+    }
+    if (this.status !== "idle") {
+      this.status = "idle";
+      this.lastError = null;
+      this.notify();
+    }
   }
 
   /** The prompt was submitted while running: treat it as a cancellation. */
   onSubmitted(): void {
     if (this.status === "running") this.cancel();
+  }
+
+  /**
+   * The active session changed (or the routed session became undefined).
+   * Cancels any in-flight run, drops its late result, clears undo history
+   * and returns to idle so nothing from the previous session leaks into
+   * the new one's composer.
+   */
+  onSessionChanged(): void {
+    const running = this.activeOp;
+    if (running !== null) this.cancelledOpIds.add(running.id);
+    this.abort?.abort();
+    this.abort = null;
+    this.activeOp = null;
+    this.latestOpId = null;
+    this.undoStack.clear();
+    this.status = "idle";
+    this.lastError = null;
+    this.editedWhileRunning = false;
+    this.notify();
   }
 
   /** Restore the original draft text of the last successful optimization. */
@@ -139,6 +180,7 @@ export class GuiController {
     this.markSelfWrite(original);
     if (this.status !== "running") this.status = "idle";
     this.lastError = null;
+    this.notify();
     return original;
   }
 
@@ -176,6 +218,7 @@ export class GuiController {
       this.activeOp = failed;
       this.lastError = outcome.error ?? null;
       this.status = "failed";
+      this.notify();
       return;
     }
 
@@ -191,11 +234,13 @@ export class GuiController {
     if (!decision.write || this.editedWhileRunning) {
       // Stale result: the composer changed while we ran — keep the user's
       // text, write nothing, and push no undo entry.
+      this.notify();
       return;
     }
 
     this.undoStack.push(succeeded);
     this.markSelfWrite(outcome.text ?? "");
     this.status = "succeeded";
+    this.notify();
   }
 }

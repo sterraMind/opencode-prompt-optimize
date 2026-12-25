@@ -42,8 +42,7 @@ export function buildOptimizationRequest(
   const parts: string[] = [];
   parts.push(OPTIMIZATION_SYSTEM_PROMPT);
   parts.push("---");
-  parts.push("## User Draft");
-  parts.push(draft.trim());
+  parts.push("## User Draft\n" + draft.trim());
   if (contextBlock) {
     parts.push("---");
     parts.push("## Project Context");

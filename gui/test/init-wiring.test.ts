@@ -147,4 +147,45 @@ describe("init.ts signal wiring (source inspection)", () => {
       /toastError\("Empty draft",\s*"Please enter a draft before optimizing"\)/,
     );
   });
+
+  it("wires session changes to controller.onSessionChanged via attachSignal", () => {
+    assert.match(
+      initSource,
+      /attachSignal\(sessions\?\.RoutedChanged,\s*\(\)\s*=>\s*controller\.onSessionChanged\(\)\)/,
+      "Sessions.RoutedChanged must cancel/clear state on session switch",
+    );
+  });
+
+  it("registers a settings page for the model configuration", () => {
+    assert.match(initSource, /ctx\.AddSettingsPage\(\{/);
+    assert.match(initSource, /ui\.switch\(/);
+    assert.match(initSource, /ui\.select\(/);
+    assert.match(initSource, /ui\.settingsList\(/);
+    assert.match(initSource, /ui\.settingsRow\(/);
+  });
+
+  it("stores the model configuration through Store.Value and plugin.toml [[stores]]", () => {
+    assert.match(initSource, /store\?\.Value<ModelConfig>\("modelConfig"/);
+    const toml = readFileSync(
+      fileURLToPath(new URL("../plugin.toml", import.meta.url)),
+      "utf8",
+    );
+    assert.match(toml, /\[\[stores\]\]\s*name\s*=\s*"modelConfig"/);
+  });
+
+  it("re-applies the stored config when another window changes it", () => {
+    assert.match(initSource, /attachSignal\(configStore\?\.Changed,/);
+    assert.match(initSource, /applyConfig\(resolveModelConfig\(ctx\.options,\s*stored\)\)/);
+  });
+
+  it("refreshes the pill when the controller state changes", () => {
+    assert.match(initSource, /onStateChange:\s*\(\)\s*=>\s*\{/);
+    assert.match(initSource, /pill\?\.Refresh\(\)/);
+  });
+
+  it("drives the settings page memo version from the refresh signal", () => {
+    assert.match(initSource, /ctx\.CreateSignal<\[\]>\(\)/);
+    assert.match(initSource, /refresh\.Version\(\)/);
+    assert.match(initSource, /refresh\.Fire\(\)/);
+  });
 });

@@ -1,27 +1,36 @@
 /**
  * Unit tests for ModelAdapter (contract 1.22 rewrite).
  *
- * Covers the required cases: empty catalog (NoModelsAvailableError),
- * unavailable model, call timeout with a distinct message, and selection
- * precedence (Composer.Model() first, then explicit setModel).
+ * Covers: empty catalog, unavailable models, distinct timeout messages,
+ * composer-mode selection, custom-mode selection (never falls back to the
+ * composer model), and unset/unavailable custom models.
  */
 
 import { describe, test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  CustomModelNotConfiguredError,
+  CustomModelUnavailableError,
   ModelAdapter,
-  NoModelsAvailableError,
   ModelNotSelectedError,
   ModelUnavailableError,
+  NoModelsAvailableError,
   describeError,
   type CompletionService,
   type ModelCatalogService,
 } from "../src/model-adapter.ts";
+import { DEFAULT_MODEL_CONFIG } from "../src/model-config.ts";
 import type { ModelEntry } from "../src/types.ts";
 
 const CATALOG: ModelEntry[] = [
-  { id: "gpt-4", providerId: "openai", label: "GPT-4" },
-  { id: "claude-sonnet-4-5", providerId: "anthropic" },
+  { providerId: "openai", modelId: "gpt-4", name: "GPT-4", free: false, paid: true },
+  {
+    providerId: "anthropic",
+    modelId: "claude-sonnet-4-5",
+    name: "Claude Sonnet 4.5",
+    free: false,
+    paid: true,
+  },
 ];
 
 function catalogOf(entries: ModelEntry[]): ModelCatalogService {
@@ -42,21 +51,27 @@ function adapterWith(
   });
 }
 
-describe("ModelAdapter selection precedence", () => {
-  test("composer model wins over explicit setModel", () => {
-    const adapter = adapterWith();
-    adapter.setModel("openai", "gpt-4");
-    adapter.setComposerModel({ providerId: "anthropic", modelId: "claude-sonnet-4-5" });
-    assert.deepEqual(adapter.getSelectedModel(), {
-      providerId: "anthropic",
-      modelId: "claude-sonnet-4-5",
+describe("ModelAdapter composer mode (default)", () => {
+  test("uses the composer model", async () => {
+    let seen: { providerId: string; modelId: string } | null = null;
+    const adapter = new ModelAdapter({
+      catalog: catalogOf(CATALOG),
+      completion: {
+        complete: async (request) => {
+          seen = request.model;
+          return "ok";
+        },
+      },
     });
+    adapter.setComposerModel({ providerId: "anthropic", modelId: "claude-sonnet-4-5" });
+    const result = await adapter.optimize("draft");
+    assert.equal(result.ok, true);
+    assert.deepEqual(seen, { providerId: "anthropic", modelId: "claude-sonnet-4-5" });
   });
 
-  test("explicit setModel is used when the composer has no selection", () => {
+  test("getSelectedModel returns the composer model", () => {
     const adapter = adapterWith();
-    adapter.setModel("openai", "gpt-4");
-    adapter.setComposerModel(null);
+    adapter.setComposerModel({ providerId: "openai", modelId: "gpt-4" });
     assert.deepEqual(adapter.getSelectedModel(), {
       providerId: "openai",
       modelId: "gpt-4",
@@ -68,22 +83,21 @@ describe("ModelAdapter selection precedence", () => {
     assert.equal(adapter.getSelectedModel(), null);
   });
 
-  test("optimize uses the composer model when both are set", async () => {
-    let seen: { providerId: string; modelId: string } | null = null;
-    const adapter = new ModelAdapter({
-      catalog: catalogOf(CATALOG),
-      completion: {
-        complete: async (request) => {
-          seen = request.model;
-          return "ok";
-        },
-      },
-    });
-    adapter.setModel("openai", "gpt-4");
-    adapter.setComposerModel({ providerId: "anthropic", modelId: "claude-sonnet-4-5" });
+  test("no selection returns the ModelNotSelected message", async () => {
+    const adapter = adapterWith();
     const result = await adapter.optimize("draft");
-    assert.equal(result.ok, true);
-    assert.deepEqual(seen, { providerId: "anthropic", modelId: "claude-sonnet-4-5" });
+    assert.equal(result.ok, false);
+    assert.equal(result.error, new ModelNotSelectedError().message);
+    assert.equal(result.error, "No model selected. Please choose a model first.");
+  });
+
+  test("model missing from the catalog returns the unavailable message", async () => {
+    const adapter = adapterWith();
+    adapter.setComposerModel({ providerId: "openai", modelId: "gpt-5-turbo" });
+    const result = await adapter.optimize("draft");
+    assert.equal(result.ok, false);
+    assert.equal(result.error, "Model gpt-5-turbo (openai) is no longer available.");
+    assert.equal(result.error, new ModelUnavailableError("openai", "gpt-5-turbo").message);
   });
 });
 
@@ -106,29 +120,87 @@ describe("ModelAdapter catalog errors", () => {
     assert.equal(result.error, new NoModelsAvailableError().message);
   });
 
-  test("no selection returns the ModelNotSelected message", async () => {
-    const adapter = adapterWith();
-    const result = await adapter.optimize("draft");
-    assert.equal(result.ok, false);
-    assert.equal(result.error, new ModelNotSelectedError().message);
-    assert.equal(result.error, "No model selected. Please choose a model first.");
-  });
-
-  test("model missing from the catalog returns the unavailable message", async () => {
-    const adapter = adapterWith();
-    adapter.setComposerModel({ providerId: "openai", modelId: "gpt-5-turbo" });
-    const result = await adapter.optimize("draft");
-    assert.equal(result.ok, false);
-    assert.equal(result.error, "Model gpt-5-turbo (openai) is no longer available.");
-    assert.equal(result.error, new ModelUnavailableError("openai", "gpt-5-turbo").message);
-  });
-
   test("listModels and isModelAvailable read the catalog", async () => {
     const adapter = adapterWith();
     assert.deepEqual(await adapter.listModels(), CATALOG);
     assert.equal(await adapter.isModelAvailable("openai", "gpt-4"), true);
     assert.equal(await adapter.isModelAvailable("openai", "gpt-5"), false);
     assert.equal(await adapter.isModelAvailable("anthropic", "gpt-4"), false);
+  });
+});
+
+describe("ModelAdapter custom mode", () => {
+  test("uses the custom model even when the composer has another model", async () => {
+    let seen: { providerId: string; modelId: string } | null = null;
+    const adapter = new ModelAdapter({
+      catalog: catalogOf(CATALOG),
+      completion: {
+        complete: async (request) => {
+          seen = request.model;
+          return "ok";
+        },
+      },
+    });
+    adapter.setComposerModel({ providerId: "anthropic", modelId: "claude-sonnet-4-5" });
+    adapter.setConfig({ mode: "custom", customModel: "openai/gpt-4" });
+
+    assert.equal(adapter.getMode(), "custom");
+    assert.deepEqual(adapter.getSelectedModel(), {
+      providerId: "openai",
+      modelId: "gpt-4",
+    });
+
+    const result = await adapter.optimize("draft");
+    assert.equal(result.ok, true);
+    assert.deepEqual(seen, { providerId: "openai", modelId: "gpt-4" });
+  });
+
+  test("unset custom model is an explicit error and never falls back to the composer model", async () => {
+    let called = false;
+    const adapter = adapterWith(CATALOG, async () => {
+      called = true;
+      return "ok";
+    });
+    adapter.setComposerModel({ providerId: "openai", modelId: "gpt-4" });
+    adapter.setConfig({ ...DEFAULT_MODEL_CONFIG, mode: "custom", customModel: "" });
+
+    const result = await adapter.optimize("draft");
+    assert.equal(result.ok, false);
+    assert.equal(called, false, "must not call the model");
+    assert.equal(result.error, new CustomModelNotConfiguredError().message);
+    assert.match(result.error ?? "", /custom model/i);
+  });
+
+  test("invalid custom model reference is treated as unset", async () => {
+    const adapter = adapterWith();
+    adapter.setConfig({ mode: "custom", customModel: "not-a-model-ref" });
+    assert.equal(adapter.getSelectedModel(), null);
+    const result = await adapter.optimize("draft");
+    assert.equal(result.error, new CustomModelNotConfiguredError().message);
+  });
+
+  test("custom model missing from the catalog returns CustomModelUnavailableError", async () => {
+    const adapter = adapterWith();
+    adapter.setComposerModel({ providerId: "openai", modelId: "gpt-4" });
+    adapter.setConfig({ mode: "custom", customModel: "openai/gpt-5-turbo" });
+    const result = await adapter.optimize("draft");
+    assert.equal(result.ok, false);
+    assert.equal(
+      result.error,
+      new CustomModelUnavailableError("openai", "gpt-5-turbo").message,
+    );
+    assert.match(result.error ?? "", /Custom model gpt-5-turbo \(openai\) is not available/);
+  });
+
+  test("switching back to composer mode uses the composer model again", async () => {
+    const adapter = adapterWith();
+    adapter.setComposerModel({ providerId: "openai", modelId: "gpt-4" });
+    adapter.setConfig({ mode: "custom", customModel: "anthropic/claude-sonnet-4-5" });
+    adapter.setConfig({ mode: "composer", customModel: "anthropic/claude-sonnet-4-5" });
+    assert.deepEqual(adapter.getSelectedModel(), {
+      providerId: "openai",
+      modelId: "gpt-4",
+    });
   });
 });
 
@@ -193,6 +265,14 @@ describe("ModelAdapter call errors", () => {
     assert.equal(
       describeError(new ModelNotSelectedError()),
       "No model selected. Please choose a model first.",
+    );
+    assert.equal(
+      describeError(new CustomModelNotConfiguredError()),
+      new CustomModelNotConfiguredError().message,
+    );
+    assert.equal(
+      describeError(new CustomModelUnavailableError("openai", "x")),
+      new CustomModelUnavailableError("openai", "x").message,
     );
     const timeout = new Error("timed out");
     timeout.name = "TimeoutError";

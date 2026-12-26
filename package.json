@@ -1,5 +1,5 @@
 {
-  "name": "@sterramind/opencode-prompt-optimizer",
+  "name": "@sterra-mind/opencode-prompt-optimizer",
   "version": "1.1.0",
   "description": "OpenCode prompt optimizer plugin: composer pill on Desktop, /optimize command on Web and TUI",
   "type": "module",

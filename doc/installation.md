@@ -79,7 +79,7 @@ Desktop 按以下位置扫描 GUI 插件（目录内必须有 `plugin.toml`）�
 
 ```json
 {
-  "plugins": ["@sterramind/opencode-prompt-optimizer"]
+  "plugins": ["@sterra-mind/opencode-prompt-optimizer"]
 }
 ```
 
@@ -87,7 +87,7 @@ Desktop 按以下位置扫描 GUI 插件（目录内必须有 `plugin.toml`）�
 
 - Desktop 会加载界面插件并在第一次加载时弹确认框；在 **Settings → Extensions → Plugins**（选中应用自带的服务器时）可以看到开关和 **Reload** 按钮
 - Web 与 TUI 直接出现 `/optimize` 命令
-- 需要固定版本时写 `"@sterramind/opencode-prompt-optimizer@1.1.0"`，修改版本号后 OpenCode 会拉对应版本
+- 需要固定版本时写 `"@sterra-mind/opencode-prompt-optimizer@1.1.0"`，修改版本号后 OpenCode 会拉对应版本
 
 下面第 1 步的「登记服务器插件」只在使用源码目录时必需。
 
@@ -237,4 +237,4 @@ export const DEFAULT_CONTEXT_CONFIG: ContextConfig = {
 | 1.0.3 | 2026-12-25 | 新增 Settings → Prompt Optimizer 设置页与模型选择模式说明（composer / custom），custom 模型不回退规则与错误文案 |
 | 1.0.4 | 2026-12-25 | 新增 Web / TUI 端 `/optimize` 命令说明与插件选项（`modelMode`、`model`）配置方式；结果写回收件箱且不自动启动 Agent |
 | 1.0.5 | 2026-12-25 | 明确 Desktop 与服务器两套插件目录：新增 `scripts/install-plugin.mjs` 安装脚本（复制到 `<data>/plugins/<id>/`）、手动安装位置表与首次信任确认说明；更正 Web/TUI 需服务器加载 `index.ts` 与 120 秒超时改为无状态单次请求说明 |
-| 1.0.6 | 2026-12-25 | 新增 npm 包 `@sterramind/opencode-prompt-optimizer` 安装方式（一次装齐三端）与 `./gui-experimental` 导出说明 |
+| 1.0.6 | 2026-12-25 | 新增 npm 包 `@sterra-mind/opencode-prompt-optimizer` 安装方式（一次装齐三端）与 `./gui-experimental` 导出说明 |

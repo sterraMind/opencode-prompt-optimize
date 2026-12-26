@@ -32,7 +32,7 @@
 
 ## 4. 发布与包结构约定
 
-- GitHub 仓库：`https://github.com/sterraMind/opencode-prompt-optimize`，默认分支 `main`；npm 包名：`@sterramind/opencode-prompt-optimizer`（`opencode-prompt-optimizer` 原名已被占用）。
+- GitHub 仓库：`https://github.com/sterraMind/opencode-prompt-optimize`，默认分支 `main`；npm 包名：`@sterra-mind/opencode-prompt-optimizer`（`opencode-prompt-optimizer` 原名已被占用）。
 - 一个包同时提供三端入口：`package.json` 的 `exports["."]` 指向 `gui/index.ts`（服务端 `/optimize` 命令），`exports["./gui-experimental"]` 指向 `./gui/plugin.toml`（Desktop 界面插件）；`files` 发布 `gui` 目录，并用 `gui/.npmignore` 排除 `test/`。
 - 界面文案只在 `gui/src/i18n.ts` 修改，改完执行 `node scripts/gen-locales.mjs` 同步 `gui/locales/*.json`；新增文案必须中英文同时补齐，否则 i18n 单元测试失败。
 - 发布前依次执行 `pnpm test`、`pnpm run typecheck`、`pnpm build`、`openspec validate --strict`；Git 标签格式为 `v<版本号>`，npm 发布用 `npm publish --access public`（`publishConfig.access` 已设为 public）。

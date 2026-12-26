@@ -54,11 +54,11 @@ node scripts/gen-locales.mjs   # 由 gui/src/i18n.ts 重新生成 gui/locales/*.
 
 ```json
 {
-  "plugins": ["@sterramind/opencode-prompt-optimizer"]
+  "plugins": ["@sterra-mind/opencode-prompt-optimizer"]
 }
 ```
 
-OpenCode 会自动拉取并加载全部入口：Desktop 第一次加载时会弹确认框，确认后在 Settings → Extensions → Plugins 里可以看到「OpenCode Prompt Optimizer」；Web 与 TUI 直接使用 `/optimize <草稿>`。想固定版本可以写成 `"@sterramind/opencode-prompt-optimizer@1.1.0"`。
+OpenCode 会自动拉取并加载全部入口：Desktop 第一次加载时会弹确认框，确认后在 Settings → Extensions → Plugins 里可以看到「OpenCode Prompt Optimizer」；Web 与 TUI 直接使用 `/optimize <草稿>`。想固定版本可以写成 `"@sterra-mind/opencode-prompt-optimizer@1.1.0"`。
 
 ### 从源码安装（开发调试）
 

@@ -62,7 +62,7 @@
 ## 9. 发布
 
 - [x] 9.1 在 GitHub（sterraMind）创建仓库并推送，打 `v1.1.0` 标签；用 `gh repo view` 与 `git ls-remote --tags` 验证
-- [ ] 9.2 发布到 npm：包名定为 `@sterra-mind/opencode-prompt-optimizer`（原名已被占用），`package.json` 已去掉 `private`、增加 `exports`（`.` 与 `./gui-experimental`）与 `publishConfig.access = "public"`；用户完成 `npm login` 后执行 `npm publish` 并用 `npm view @sterra-mind/opencode-prompt-optimizer` 验证
+- [x] 9.2 发布到 npm：包名定为 `@sterra-mind/opencode-prompt-optimizer`（原名已被占用），`package.json` 已去掉 `private`、增加 `exports`（`.` 与 `./gui-experimental`）与 `publishConfig.access = "public"`；用户完成 `npm login` 后执行 `npm publish` 并用 `npm view @sterra-mind/opencode-prompt-optimizer` 验证
 
 ## Workflow follow-up
 

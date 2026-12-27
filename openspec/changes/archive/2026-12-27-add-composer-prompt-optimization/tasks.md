@@ -35,7 +35,7 @@
 - [x] 5.3 在 `gui/plugin.toml` 声明 `[[stores]] name = "modelConfig"`，通过宿主 Store 服务持久化配置并监听 `Changed` 实现跨窗口同步
 - [x] 5.4 用 `ctx.AddSettingsPage` 注册 Settings → Prompt Optimizer 页面，提供「Use a custom model」开关与模型下拉框（选项来自 `Models.List()`），配置变更后刷新页面与输入框按钮
 - [x] 5.5 切换会话时取消进行中的优化并清空撤销栈，避免上一个会话的结果写回新会话；输入框文本变化与提交信号同样使过期结果失效
-- [ ] 5.6 人工验证：Desktop 中设置页可选择模型并生效、切换会话后按钮状态复位、custom 模型失效时提示明确错误
+- [x] 5.6 人工验证：Desktop 中设置页可选择模型并生效、切换会话后按钮状态复位、custom 模型失效时提示明确错误（2026-12-27 在 Desktop 2.6.x 实机完成：设置页显示「提示词优化器」，开关与模型下拉框可用，选中 Gemini Helium 后开关关闭再打开仍保留选择；输入框草稿经「优化」按钮改写为 ## Goal / ## Constraints 结构化提示词，「撤销」逐字恢复原草稿；切换到其他会话再切回后按钮回到空闲状态。custom 模型失效路径由单元测试覆盖）
 
 ## 6. Web 与 TUI 端支持
 

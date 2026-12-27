@@ -14,7 +14,9 @@ OpenCode 输入框提示词优化插件。Desktop 端通过 GUI 插件契约（`
 - Web / TUI：`/optimize <草稿>` 命令，结果写回当前会话且不自动启动 Agent
 - 结构化输出：目标、约束、交付内容、验收标准、待确认项
 - 原草稿逐字保留，一次撤销可精确恢复
-- 项目上下文最小化收集（`AGENTS.md`、`README*`、顶层目录、`doc/`、`docs/`、已授权 `@` 提及文件）
+- 项目上下文最小化收集（`AGENTS.md`、`README*`、顶层目录、文档目录、已授权 `@` 提及文件），字符上限与排除关键字可调
+- 结合当前会话最近的对话改写草稿，「把上面的测试也补上」这类草稿不会丢失指代对象
+- 11 个设置集中在 `gui/src/settings-schema.ts`，Desktop 设置页与 `opencode.json` 插件选项共用同一份定义
 - 复用 OpenCode 宿主已配置模型，不读取或保存密钥；支持自定义优化模型
 - 界面中英文双语（跟随 Desktop 界面语言，`gui/locales/en.json` 与 `gui/locales/zh.json`）
 
@@ -40,7 +42,7 @@ openspec/     OpenSpec 变更管理与规格
 ## 开发
 
 ```bash
-pnpm test               # 运行单元测试（node --test，144 个用例）
+pnpm test               # 运行单元测试（node --test，210 个用例）
 pnpm run typecheck      # TypeScript 类型检查
 pnpm run build          # 用 esbuild 打包 gui/init.ts 生成 gui/init.js
 node scripts/gen-locales.mjs   # 由 gui/src/i18n.ts 重新生成 gui/locales/*.json

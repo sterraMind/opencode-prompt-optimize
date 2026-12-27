@@ -1,6 +1,6 @@
 # 安装指南
 
-**版本**: 1.0.7  
+**版本**: 1.0.8  
 **最后更新**: 2026-12-27
 
 ## 概述
@@ -145,17 +145,27 @@ capabilities = ["server-write"]
 
 ## 配置
 
-插件默认启用最小化上下文收集。如需调整，编辑 `gui/src/types.ts` 中的 `DEFAULT_CONTEXT_CONFIG`：
+11 个设置集中在 `gui/src/settings-schema.ts`，Desktop 端在 Settings → **Prompt Optimizer** 里调整，Web 与 TUI 端写在 `opencode.json` 的插件选项里，两处的键名相同：
 
-```typescript
-export const DEFAULT_CONTEXT_CONFIG: ContextConfig = {
-  enabled: true,      // 是否启用上下文收集
-  maxChars: 8000,    // 最大字符数
-  includeMentions: true // 是否包含 @ 提及的文件
-};
+```json
+{
+  "plugins": [
+    {
+      "package": "@sterra-mind/opencode-prompt-optimizer",
+      "options": {
+        "modelMode": "custom",
+        "model": "providerID/modelID",
+        "contextMaxChars": 20000,
+        "sessionContextMessages": 10
+      }
+    }
+  ]
+}
 ```
 
-模型选择不需要改代码：在 Desktop 的 Settings → **Prompt Optimizer**（中文为「提示词优化器」）中打开「Use a custom model」（中文为「使用自定义模型」）并选择模型即可；关闭该开关时使用输入框当前选中的模型。配置保存在宿主 Store 的 `modelConfig` 中，重启后保留。详细说明见 [configuration.md](configuration.md)。
+常用几项：`contextMaxChars`（项目上下文字符上限，默认 8000）、`contextMaxFileKb`（单文件上限，默认 32）、`contextDocDirectories`（读取 `.md` 的目录，默认 `doc, docs`）、`contextExcludedKeywords`（排除关键字）、`sessionContextMessages`（携带最近几条会话消息，默认 6，0 关闭）、`sessionContextMaxChars`（这些消息的字符上限，默认 6000）、`requestTimeoutSeconds`（超时，默认 120）。全部设置的默认值、范围与说明见 [configuration.md](configuration.md)。
+
+模型选择不需要改代码：在 Desktop 的 Settings → **Prompt Optimizer**（中文为「提示词优化器」）中打开「Use a custom model」（中文为「使用自定义模型」）并选择模型即可；关闭该开关时使用输入框当前选中的模型。配置保存在宿主 Store 的 `modelConfig` 中，重启后保留。
 
 ## 回滚
 
@@ -220,3 +230,4 @@ export const DEFAULT_CONTEXT_CONFIG: ContextConfig = {
 | 1.0.5 | 2026-12-25 | 明确 Desktop 与服务器两套插件目录：新增 `scripts/install-plugin.mjs` 安装脚本（复制到 `<data>/plugins/<id>/`）、手动安装位置表与首次信任确认说明；更正 Web/TUI 需服务器加载 `index.ts` 与 120 秒超时改为无状态单次请求说明 |
 | 1.0.6 | 2026-12-25 | 新增 npm 包 `@sterra-mind/opencode-prompt-optimizer` 安装方式（一次装齐三端）与 `./gui-experimental` 导出说明 |
 | 1.0.7 | 2026-12-27 | 安装方式按 2.6.7 行为重写：npm 包名登记为推荐方式（服务端与 Desktop 界面同一条生效），源码目录为开发方式，`scripts/install-plugin.mjs` 改为 Desktop 2.6.5 旧版兼容 |
+| 1.0.8 | 2026-12-28 | 「配置」一节改为指向 `gui/src/settings-schema.ts` 的 11 个设置与 `opencode.json` 插件选项示例，不再要求编辑 `DEFAULT_CONTEXT_CONFIG` |

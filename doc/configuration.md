@@ -1,11 +1,67 @@
 # 配置文档
 
-**版本**: 1.3.0  
-**最后更新**: 2026-12-25
+**版本**: 1.4.0  
+**最后更新**: 2026-12-28
 
 ## 概述
 
-OpenCode Prompt Optimizer 插件通过 OpenCode Desktop 的 GUI 插件契约（1.22）运行，无需额外配置文件。所有配置通过插件清单（`gui/plugin.toml`，扁平 TOML 键值）和代码内的 `ContextConfig` 管理。
+OpenCode Prompt Optimizer 插件通过 OpenCode Desktop 的 GUI 插件契约（1.22）运行，不需要额外的配置文件。全部用户设置集中在一份定义里（`gui/src/settings-schema.ts`）：Desktop 设置页按它逐行渲染，服务端插件按它的选项名从 `opencode.json` 的插件选项读取，本文档的表格与它一致。插件清单（`gui/plugin.toml`）只声明入口、能力与存储位置。
+
+## 设置项
+
+下表是全部设置。每一行都对应 `SETTINGS_SCHEMA` 里的一项：Desktop 端保存在宿主 Store 的 `modelConfig` 里，Web 与 TUI 端写在 `opencode.json` 的插件选项里。默认值与 1.1.0 版写死在代码里的数值相同，不配置任何一项时行为与升级前一致。
+
+| 设置项 | 类型 | 默认值 | 范围 | 说明 |
+|--------|------|--------|------|------|
+| `modelMode` | 开关 | `composer` | — | 关闭时使用输入框选中的模型，打开时使用下面指定的模型 |
+| `model` | 模型下拉 | 空 | — | 优化使用的模型，格式为 `providerId/modelId`；只在 `modelMode` 打开时使用 |
+| `contextEnabled` | 开关 | 开启 | — | 是否读取项目文件作为优化上下文 |
+| `contextMaxChars` | 数字 | 8000 | 1000–50000 | 项目上下文的总字符上限 |
+| `contextMaxFileKb` | 数字 | 32 | 4–1024 | 单个文件的读取上限，超过就整个跳过 |
+| `contextIncludeMentions` | 开关 | 开启 | — | 是否读取草稿里 `@` 提及的文件 |
+| `contextDocDirectories` | 文本 | `doc, docs` | — | 从中读取 `.md` 文件的目录名，用逗号分隔 |
+| `contextExcludedKeywords` | 文本 | `.env, .git/, key, secret, credential, password, token, auth` | — | 文件名包含其中任何一个词就不读取 |
+| `sessionContextMessages` | 数字 | 6 | 0–40 | 优化请求携带当前会话最近几条消息，0 表示关闭 |
+| `sessionContextMaxChars` | 数字 | 6000 | 500–50000 | 这些消息的总字符上限 |
+| `requestTimeoutSeconds` | 数字 | 120 | 5–300 | 一次优化请求的超时时间 |
+
+设置页按四组显示：模型、项目上下文、会话上下文、请求。数字项用滑块调整，松开时才保存；文本项按逗号分隔解析，空项会被去掉。
+
+`opencode.json` 里的写法：
+
+```json
+{
+  "plugins": [
+    {
+      "package": "@sterra-mind/opencode-prompt-optimizer",
+      "options": {
+        "contextMaxChars": 20000,
+        "sessionContextMessages": 10
+      }
+    }
+  ]
+}
+```
+
+选项名与设置项名字相同。1.1.0 及更早版本的 `model` 与 `modelMode` 选项仍然有效；Desktop 存储里旧的 `mode` 字段读取时会按 `modelMode` 处理。
+
+### 上下文收集规则
+
+开启 `contextEnabled` 后，插件读取以下内容，共用 `contextMaxChars` 这一份上限：
+
+- `AGENTS.md`（存在时）
+- 所有 `README*` 文件
+- 顶层目录与文件的名称列表
+- `contextDocDirectories` 里每个目录下的 `.md` 文件（按名称排序）
+- 草稿中 `@` 提及的文件（`contextIncludeMentions` 打开时）
+
+文件名命中 `contextExcludedKeywords` 中任何一词的文件都不读取。默认关键字覆盖环境变量文件、版本控制目录与常见的密钥文件，因此 `.env`、`credentials.json`、`auth.json` 这类文件不会进入请求。
+
+### 会话上下文
+
+优化请求里会带一段 `## Recent Conversation`，内容是当前会话最近 `sessionContextMessages` 条用户与助手消息中的文字，超过 `sessionContextMaxChars` 时从最早的一条开始截断。工具调用、文件附件等非文字部分不会出现，其他角色的消息也会被跳过。
+
+这一节让「把上面的测试也补上」这类接着上文写的草稿保留指代对象：优化模型能看到被引用的内容，改写出来的提示词会写出具体对象，而不是留下「上面」两个字。Desktop 端通过 `GET /api/session/{id}/message` 读取（GET 请求不需要能力声明），Web 与 TUI 端通过插件接口 `ctx.session.context` 读取；任何一边读取失败都不影响优化继续，只是没有这一节。
 
 ## 插件清单
 
@@ -14,7 +70,7 @@ OpenCode Prompt Optimizer 插件通过 OpenCode Desktop 的 GUI 插件契约（1
 ```toml
 id = "opencode-prompt-optimizer"
 name = "OpenCode Prompt Optimizer"
-version = "1.0.0"
+version = "1.2.0"
 contract = "1.22"
 entry = "init.js"
 description = "Optimize the composer draft into a structured prompt"
@@ -34,7 +90,7 @@ name = "modelConfig"
 | `server-write` | 允许通过 `Server.RequestAsync` 发起非 GET/HEAD 请求（POST） | 是 |
 | 其余全部能力 | 外部网络、密钥、文件系统写入、终端等 | 否 |
 
-为什么只声明 `server-write`：优化请求经宿主 Server 服务以 POST 发往本地 OpenCode 服务器——创建隔离会话 `POST /api/session`、发送提示词 `POST /api/session/{id}/prompt`，这两步自契约 1.20 起需要 `server-write`；读取模型列表（`Models.List()`）、读取输入框文本（`Composer.Text()`）和轮询消息（GET）都不需要能力声明。插件不声明 `network`、`secrets`、`workspace-write`，契约 1.22 中也不存在 `composer-read`、`composer-write`、`models-read` 这些能力值。
+为什么只声明 `server-write`：优化请求经宿主 Server 服务以 POST 发往本地 OpenCode 服务器的无状态生成接口 `/api/experimental/generate/text`，这一步自契约 1.20 起需要 `server-write`；读取模型列表（`Models.List()`）、读取输入框文本（`Composer.Text()`）、读取当前会话消息（`GET /api/session/{id}/message`）都不需要能力声明。插件不声明 `network`、`secrets`、`workspace-write`，契约 1.22 中也不存在 `composer-read`、`composer-write`、`models-read` 这些能力值。
 
 ### 入口文件
 
@@ -52,54 +108,20 @@ export default plugin.defineWindow((ctx) => {
 
 不是导出 `init` 函数，也不存在全局 `__PLUGIN_CONTEXT__` 对象。`@opencode/plugin` 与 `@opencode/ui` 由宿主在运行时提供，本仓库不安装这两个依赖；类型检查用 `gui/src/host-types.d.ts` 中的环境声明（ambient module declaration）满足。
 
-## 上下文收集配置
-
-插件默认启用最小化上下文收集，可通过 `ContextConfig` 调整（`gui/src/types.ts`）：
-
-```typescript
-interface ContextConfig {
-  enabled: boolean;        // 是否启用上下文收集（默认：true）
-  maxChars: number;        // 最大字符数（默认：8000）
-  includeMentions: boolean; // 是否包含 @ 提及的文件（默认：true）
-}
-```
-
-### 默认行为
-
-- 读取 `AGENTS.md`（如存在）
-- 读取所有 `README*` 文件
-- 列出顶层目录结构
-- 读取草稿中 `@` 提及的文件
-
-### 排除规则
-
-以下文件类型自动排除：
-
-- `.env*`（环境变量文件）
-- `.git/`（版本控制目录）
-- 包含 `key`、`secret`、`credential`、`password`、`token`、`auth` 的文件名
-
 ## 模型选择与调用
 
 插件不自带模型、不读取凭据，所有模型调用都复用宿主已配置的连接。
 
 ### 两种模型选择模式
 
-配置结构 `ModelConfig`（`gui/src/model-config.ts`）：
-
-```typescript
-interface ModelConfig {
-  mode: "composer" | "custom"; // composer 为默认值
-  customModel: string;          // "providerId/modelId"，仅 custom 模式使用
-}
-```
+`modelMode` 设置（`gui/src/settings-schema.ts`）决定用哪个模型：
 
 | 模式 | 使用的模型 | 说明 |
 |------|-----------|------|
 | `composer`（默认） | 输入框当前选中的模型（`Composer.Model()`） | 不需要额外配置，切换输入框模型即切换优化模型 |
-| `custom` | 设置页选择的模型 | 与输入框模型解耦；未选择或模型不在目录中时报错，**不会**回退到输入框模型 |
+| `custom` | 设置页 `model` 选择的模型 | 与输入框模型解耦；未选择或模型不在目录中时报错，**不会**回退到输入框模型 |
 
-配置入口在 Desktop 的 Settings → **Prompt Optimizer** 页面（由 `ctx.AddSettingsPage` 注册，id 为 `opencode-prompt-optimizer`），包含一个开关「Use a custom model」和一个模型下拉框（选项来自 `Models.List()`，显示为 `模型名 (providerId)`）。
+设置入口在 Desktop 的 Settings → **Prompt Optimizer** 页面（由 `ctx.AddSettingsPage` 注册，id 为 `opencode-prompt-optimizer`）。页面按 `SETTINGS_SCHEMA` 的四组渲染：模型（开关 + 模型下拉）、项目上下文、会话上下文、请求。模型下拉的选项来自 `Models.List()`，显示为 `模型名 (providerId)`。
 
 配置写入宿主 Store 服务的 `modelConfig`（`plugin.toml` 中的 `[[stores]]` 声明），因此跨窗口同步、重启后保留；其他窗口修改配置时，本窗口通过 `StoreValue.Changed` 信号自动重新应用。
 
@@ -110,15 +132,16 @@ Desktop 界面（`gui/init.js`）与 Web / TUI（`gui/index.ts` 服务端插件�
 ### Desktop 界面（GUI 插件）
 
 1. **模型目录**：`Models.List()`；列表为空时报错 "No models available. Configure models in OpenCode settings."
-2. **模型解析**：`composer` 模式取 `Composer.Model()`，未选模型报 "No model selected. Please choose a model first."；`custom` 模式取 `customModel`，未设置报 "Custom model is enabled, but no valid custom model is selected."
-3. **可用性校验**：解析出的模型必须在 `Models.List()` 中，否则报 "Model ... is no longer available."（composer 模式）或 "Custom model ... is not available."（custom 模式）
-4. **调用执行**：`Server.RequestAsync` 三步走——创建隔离会话 `POST /api/session`（标题 "Prompt Optimizer"）→ 发送提示词 `POST /api/session/{id}/prompt`（携带 `{ model: { providerID, modelID }, parts: [...] }`，超时 60 秒）→ 轮询 `GET /api/session/{id}/message` 直到出现助手消息文本。
+2. **模型解析**：`modelMode` 关闭时取 `Composer.Model()`，未选模型报 "No model selected. Please choose a model first."；打开时取设置里的 `model`，未设置报 "Custom model is enabled, but no valid custom model is selected."
+3. **可用性校验**：解析出的模型必须在 `Models.List()` 中，否则报 "Model ... is no longer available."（输入框模型）或 "Custom model ... is not available."（设置里的模型）
+4. **调用执行**：`Server.RequestAsync` 向本地服务器发一个无状态请求 `POST /api/experimental/generate/text`，请求体带 `{ model: { providerID, modelID }, messages: [...] }` 与 `timeout`（秒，取 `requestTimeoutSeconds`）。插件不创建会话，也不写会话历史
+5. **上下文拼装**：按 `## User Draft` → `## Recent Conversation` → `## Project Context` 的顺序拼进提示词，会话上下文来自 `GET /api/session/{id}/message`
 
 要点：
 
-- 整个过程使用新创建的隔离会话，**从不**向用户当前活跃的会话发送消息
+- 优化请求是一次独立的无状态生成，插件**从不**向用户当前活跃的会话发送消息
 - 插件不读取、不存储任何 API 密钥或凭据，也不把草稿写入日志
-- 整体超时 120 秒，超时后报 "Model call timed out"，与"模型不可用""无可用模型""已取消"是不同的错误消息
+- 超时后报 "Model call timed out"，与"模型不可用""无可用模型""已取消"是不同的错误消息；超时时长由 `requestTimeoutSeconds` 决定
 - 切换会话时进行中的优化会被取消，撤销栈清空，避免上一个会话的结果写回新会话的输入框
 
 ### Web 与 TUI（服务端插件）
@@ -129,9 +152,9 @@ Desktop 界面（`gui/init.js`）与 Web / TUI（`gui/index.ts` 服务端插件�
 /optimize 请制作一只鹈鹕骑自行车的 SVG 动画
 ```
 
-- 服务端插件用 `ctx.experimental.generate.text` 做无状态生成，不创建会话、不写会话历史；`ctx.options.model` 或 `modelMode: "custom"` 可指定优化模型，未指定时使用服务器默认模型
+- 服务端插件用 `ctx.experimental.generate.text` 做无状态生成，不创建会话、不写会话历史；`modelMode` 与 `model` 两个选项可指定优化模型，未指定时使用服务器默认模型
 - 结果通过 `ctx.session.prompt({ resume: false })` 写回当前会话的收件箱，**不会**自动启动 Agent；用户确认后再手动发送
-- 服务端入口读取项目上下文（`AGENTS.md`、`README*`、顶层目录、`doc/`、`docs/` 与 @ 提及文件），排除规则与 Desktop 一致
+- 服务端入口读取项目上下文（`AGENTS.md`、`README*`、顶层目录、`contextDocDirectories` 里的目录与 @ 提及文件），并用 `ctx.session.context` 取最近对话，与 Desktop 端共用同一套设置
 
 ## 界面语言
 
@@ -216,3 +239,4 @@ Desktop 界面插件与服务器插件读取不同的位置，需要分别处理
 | 1.1.0 | 2026-12-25 | 新增模型选择模式（composer / custom）、Settings → Prompt Optimizer 设置页、Store 持久化 `modelConfig`、custom 模型不回退规则与错误文案、入口改为打包后的 `init.js` |
 | 1.2.0 | 2026-12-25 | 新增服务端入口 `gui/index.ts`，Web 与 TUI 通过 `/optimize` 命令调用；结果写回当前会话收件箱且不自动启动 Agent；服务端上下文收集包含 `doc/`、`docs/` 与 @ 提及文件 |
 | 1.3.0 | 2026-12-25 | 新增「界面语言」一节（中英文双语、语言切换即时重注册、locales 生成流程）；「正式登记」改为「正式安装」，区分 Desktop 界面插件安装脚本与服务器插件登记；入口文件补充 `locales/` 与 `icons/` |
+| 1.4.0 | 2026-12-28 | 新增「设置项」一节，11 个设置集中在 `gui/src/settings-schema.ts`，Desktop 设置页与 `opencode.json` 插件选项共用；新增「会话上下文」说明（`sessionContextMessages`、`sessionContextMaxChars`）；修正 Desktop 调用流程为无状态的 `/api/experimental/generate/text`，超时时长改为可配置 |

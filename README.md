@@ -67,10 +67,17 @@ git clone https://github.com/sterraMind/opencode-prompt-optimize.git
 cd opencode-prompt-optimize
 pnpm install
 pnpm build
-node scripts/install-plugin.mjs   # Desktop 界面插件：安装到 Desktop 数据目录的 plugins/<id>/
 ```
 
-不走 npm 包名、只用源码目录时，Web 与 TUI 端需要把 `gui` 目录绝对路径登记到 `opencode.json` 的 `plugins` 数组。完整步骤、手动安装位置与故障排查见 [doc/installation.md](doc/installation.md)。
+然后在 `opencode.json` 的 `plugins` 数组写 `gui` 目录的绝对路径，服务端与 Desktop 界面都由这一条加载：
+
+```json
+{
+  "plugins": ["C:\\path\\to\\opencode-prompt-optimize\\gui"]
+}
+```
+
+Desktop 2.6.5 及更早版本只扫描本地目录，需要额外执行 `node scripts/install-plugin.mjs`。完整步骤、手动安装位置与故障排查见 [doc/installation.md](doc/installation.md)。
 
 ## 许可
 

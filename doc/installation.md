@@ -1,7 +1,7 @@
 # 安装指南
 
-**版本**: 1.0.6  
-**最后更新**: 2026-12-25
+**版本**: 1.0.7  
+**最后更新**: 2026-12-27
 
 ## 概述
 
@@ -9,7 +9,7 @@ OpenCode Prompt Optimizer 是 OpenCode Desktop 的 GUI 插件（插件契约 1.2
 
 ## 系统要求
 
-- OpenCode Desktop 2.6.5 或更高版本（插件契约 1.22）
+- OpenCode 2.6.6 或更高版本（一条 `plugins` 登记同时加载服务端与 Desktop 界面）；Desktop 2.6.5 需用方式 C 的目录安装（插件契约 1.22）
 - Node.js 18+（开发测试用）
 - TypeScript 5.7+（开发用）
 
@@ -39,43 +39,11 @@ opencode-desktop --plugin-hot
 
 ## 正式安装
 
-Desktop 与服务器读取的是**两套不同的插件目录**，`opencode.json` 的 `plugins` 数组只登记服务器（Web / TUI）插件，Desktop 界面插件不会因为它而加载。
+OpenCode 2.6.6 起，一条 `opencode.json` 的 `plugins` 登记同时覆盖服务端（Web / TUI 的 `/optimize` 命令）和 Desktop 界面插件：服务器加载 `exports["."]`（`gui/index.ts`），并把 `exports["./gui-experimental"]`（`gui/plugin.toml`）通过 `/api/plugin/gui` 提供给客户端，Desktop 从本地后台服务器同步这个目录后加载界面。
 
-### 方式 A：用安装脚本装进 Desktop（推荐）
+### 方式 A：从 npm 安装（推荐）
 
-```bash
-pnpm build
-node scripts/install-plugin.mjs
-```
-
-脚本把构建产物复制到 Desktop 数据目录下的 `plugins/<id>/`：
-
-```
-%APPDATA%\rune-opencode.stable\plugins\opencode-prompt-optimizer\
-```
-
-脚本会跳过 `test/`、`tsconfig.json` 与 `*.tsbuildinfo`（16 MiB / 512 文件上限按整目录计算）。复制完成后重启 Desktop 即可加载，无需 `--plugin-dir`。
-
-卸载：把该目录移入回收站（或 `node scripts/install-plugin.mjs --remove` 删除），然后重启 Desktop。
-
-**首次加载的信任确认**：除 `--plugin-dir` 之外的安装位置，Desktop 在第一次加载时会询问是否信任，需在提示中确认。
-
-### 方式 B：手动复制到 Desktop 插件目录
-
-Desktop 按以下位置扫描 GUI 插件（目录内必须有 `plugin.toml`）：
-
-| 位置 | 作用 |
-|------|------|
-| `--plugin-dir <folder>` | 仅本次启动生效 |
-| `<data>/plugins/<id>/`（Windows 为 `%APPDATA%\rune-opencode.stable\plugins\<id>`） | 永久安装（推荐） |
-| `~/.config/opencode/plugins/<id>/` | 永久安装；注意该目录也会被服务器当作服务器插件扫描，只含 GUI 文件时服务器可能无法加载 |
-| `<config>/plugins-override/<id>/` | 覆盖同名内置插件，首次运行需确认 |
-
-复制完成后，关闭并重启 OpenCode Desktop，插件将自动加载。
-
-### 方式 C：从 npm 安装（一次装齐三端，不用 --plugin-dir）
-
-把包名加进 `~/.config/opencode/opencode.json`（或项目 `.opencode/opencode.json`）的 `plugins` 数组，OpenCode 会自动从 npm 拉取：
+编辑 `~/.config/opencode/opencode.json`（Windows 为 `%USERPROFILE%\.config\opencode\opencode.json`），把包名加入 `plugins` 数组：
 
 ```json
 {
@@ -83,38 +51,51 @@ Desktop 按以下位置扫描 GUI 插件（目录内必须有 `plugin.toml`）�
 }
 ```
 
-这个包同时导出服务端入口（`exports["."]`）和界面清单（`exports["./gui-experimental"]` 指向 `./gui/plugin.toml`），所以：
+也可以直接运行 `opencode plugin add @sterra-mind/opencode-prompt-optimizer`。OpenCode 会从 npm 拉取 `@sterra-mind/opencode-prompt-optimizer`（当前 1.1.0），服务端与 Desktop 界面都由这一条加载，不需要单独的 Desktop 安装步骤，也不需要 `--plugin-dir`。
 
-- Desktop 会加载界面插件并在第一次加载时弹确认框；在 **Settings → Extensions → Plugins**（选中应用自带的服务器时）可以看到开关和 **Reload** 按钮
-- Web 与 TUI 直接出现 `/optimize` 命令
-- 需要固定版本时写 `"@sterra-mind/opencode-prompt-optimizer@1.1.0"`，修改版本号后 OpenCode 会拉对应版本
+- 用 `opencode plugin list` 确认显示 `opencode-prompt-optimizer 1.1.0 @sterra-mind/opencode-prompt-optimizer`
+- 更新用 `opencode plugin update`；固定版本时写 `"@sterra-mind/opencode-prompt-optimizer@1.1.0"`
+- Desktop 第一次加载会弹确认框；在 Settings → Extensions → Plugins 可以看到开关与 Reload 按钮
 
-下面第 1 步的「登记服务器插件」只在使用源码目录时必需。
+### 方式 B：本地源码目录（开发用）
 
-### 1. 登记服务器插件（Web / TUI 需要）
-
-Desktop 界面插件由上面的目录扫描加载；Web 页面与 TUI 输入框的 `/optimize` 命令需要 OpenCode 服务器加载 `index.ts`。编辑配置文件 `~/.config/opencode/opencode.json`，把插件目录的绝对路径加入 `plugins` 数组：
+在 `plugins` 数组写 `gui/` 目录的绝对路径：
 
 ```json
 {
-  "plugins": [
-    "/absolute/path/to/gui"
-  ]
+  "plugins": ["C:\\path\\to\\opencode-prompt-optimize\\gui"]
 }
 ```
 
-`plugins` 是字符串数组，每一项是一个插件目录路径，不是 `{ "名称": { "path": ... } }` 这样的对象。
+该目录没有 `package.json`，服务端按约定取 `index.ts` 作服务器入口、取 `plugin.toml` 作界面清单，同样一条覆盖两端。修改源码后执行 `pnpm build` 重新生成 `gui/init.js`，再重启 Desktop。
 
-**Windows 用户**：配置文件路径为 `%USERPROFILE%\.config\opencode\opencode.json`。
+### 方式 C：Desktop 2.6.5 及更早版本的目录安装（旧版兼容）
 
-### 2. 重启服务与 Desktop
+Desktop 2.6.5 只扫描本地目录，不读取服务器提供的界面清单。旧版本需要把插件复制到 Desktop 数据目录，并在 `opencode.json` 登记该目录供服务器使用：
 
-- 重启 OpenCode Desktop 以加载界面插件。
-- 服务器端命令由服务器进程加载。若 `/optimize` 未出现，重启正在提供服务的 `opencode serve` 进程。
+```bash
+pnpm build
+node scripts/install-plugin.mjs
+```
 
-### 3. Web 与 TUI 端
+脚本复制到 `%APPDATA%\rune-opencode.stable\plugins\opencode-prompt-optimizer\`。Desktop 按以下位置扫描目录（目录内必须有 `plugin.toml`）：
 
-同一个插件目录同时提供 Desktop 界面与 Web / TUI 命令：登记到 `plugins` 数组后，OpenCode 服务器会加载 `gui/index.ts` 服务端入口并注册 `/optimize` 命令，Web 页面与 TUI 输入框都能用：
+| 位置 | 作用 |
+|------|------|
+| `--plugin-dir <folder>` | 仅本次启动生效 |
+| `<data>/plugins/<id>/`（Windows 为 `%APPDATA%\rune-opencode.stable\plugins\<id>`） | 永久安装 |
+| `~/.config/opencode/plugins/<id>/` | 永久安装；该目录也会被服务器当作服务器插件扫描 |
+| `<config>/plugins-override/<id>/` | 覆盖同名内置插件，首次运行需确认 |
+
+2.6.6 起不需要这一步；同时保留目录副本与 `plugins` 里的包名登记会让同一个插件被加载两次，应二选一。
+
+### 重启 Desktop
+
+改完配置后重启 OpenCode Desktop 以加载界面插件；若 `/optimize` 未出现，重启正在提供服务的 `opencode serve` 进程。
+
+### Web 与 TUI 端
+
+`plugins` 登记生效后，OpenCode 服务器加载 `gui/index.ts` 并注册 `/optimize` 命令，Web 页面与 TUI 输入框都能用：
 
 ```bash
 /optimize 请制作一只鹈鹕骑自行车的 SVG 动画
@@ -126,7 +107,7 @@ Desktop 界面插件由上面的目录扫描加载；Web 页面与 TUI 输入框
 {
   "plugins": [
     {
-      "package": "/absolute/path/to/gui",
+      "package": "@sterra-mind/opencode-prompt-optimizer",
       "options": { "modelMode": "custom", "model": "providerID/modelID" }
     }
   ]
@@ -135,7 +116,7 @@ Desktop 界面插件由上面的目录扫描加载；Web 页面与 TUI 输入框
 
 不配置时使用服务器默认模型。
 
-### 3. 能力声明
+### 能力声明
 
 插件清单 `gui/plugin.toml` 只声明一项能力：
 
@@ -187,7 +168,7 @@ export const DEFAULT_CONTEXT_CONFIG: ContextConfig = {
 
 ### 方法 2：从配置中移除
 
-编辑 `~/.config/opencode/opencode.json`，从 `plugins` 数组中删除对应路径：
+编辑 `~/.config/opencode/opencode.json`，从 `plugins` 数组中删除对应条目（包名或目录路径）：
 
 ```json
 {
@@ -202,7 +183,7 @@ export const DEFAULT_CONTEXT_CONFIG: ContextConfig = {
 ### 插件未出现
 
 - 确认 Desktop 版本 ≥ 2.6.5
-- 确认配置文件路径正确，`plugins` 数组中的路径是绝对路径且指向包含 `plugin.toml` 的目录
+- 确认 `opencode.json` 的 `plugins` 数组里有 `@sterra-mind/opencode-prompt-optimizer`（npm 方式）或指向包含 `plugin.toml` 的 `gui` 目录的绝对路径（源码方式）；运行 `opencode plugin list` 应能看到 `opencode-prompt-optimizer`
 - 确认 `plugin.toml` 为扁平键值格式（`id`、`entry`、`capabilities` 等直接作为顶层键，不是 `[id]` 表）
 - 确认 `plugin.toml` 的 `entry` 指向 `init.js`，且 `init.js` 是由 `pnpm build` 生成的 CommonJS 文件（仅 `require("@opencode/plugin")`，不含 `require("node:...")`）；Desktop 的沙箱不提供 `node:fs` 等 Node 内置模块
 - 确认插件目录总大小低于 16 MiB、文件数低于 512 个、单文件低于 2 MiB；Desktop 的 `read_files_checked` 只跳过点目录、`node_modules` 和 `target`，会把 `node_modules` 等依赖目录一并计入并因超限拒绝加载整份插件，因此 `pnpm` 的依赖目录、`package.json`、`pnpm-lock.yaml` 等开发工具必须放在插件目录之外（本项目的插件目录仅为 `gui/`，开发依赖与测试脚本在项目根目录）
@@ -238,3 +219,4 @@ export const DEFAULT_CONTEXT_CONFIG: ContextConfig = {
 | 1.0.4 | 2026-12-25 | 新增 Web / TUI 端 `/optimize` 命令说明与插件选项（`modelMode`、`model`）配置方式；结果写回收件箱且不自动启动 Agent |
 | 1.0.5 | 2026-12-25 | 明确 Desktop 与服务器两套插件目录：新增 `scripts/install-plugin.mjs` 安装脚本（复制到 `<data>/plugins/<id>/`）、手动安装位置表与首次信任确认说明；更正 Web/TUI 需服务器加载 `index.ts` 与 120 秒超时改为无状态单次请求说明 |
 | 1.0.6 | 2026-12-25 | 新增 npm 包 `@sterra-mind/opencode-prompt-optimizer` 安装方式（一次装齐三端）与 `./gui-experimental` 导出说明 |
+| 1.0.7 | 2026-12-27 | 安装方式按 2.6.7 行为重写：npm 包名登记为推荐方式（服务端与 Desktop 界面同一条生效），源码目录为开发方式，`scripts/install-plugin.mjs` 改为 Desktop 2.6.5 旧版兼容 |

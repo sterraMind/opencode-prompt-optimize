@@ -1,4 +1,10 @@
 /**
+ * Legacy installer for OpenCode Desktop 2.6.5 and earlier, which only scans
+ * local folders for GUI plugins. Desktop 2.6.6+ loads the GUI from the server
+ * via the package's ./gui-experimental export, so the single `plugins` entry in
+ * opencode.json covers both server and Desktop; do not keep a folder copy
+ * alongside that entry.
+ *
  * Install the built plugin into OpenCode Desktop's plugin directory.
  *
  * Desktop scans these folders for GUI plugins (folder must contain

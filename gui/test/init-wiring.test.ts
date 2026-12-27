@@ -177,8 +177,11 @@ describe("init.ts signal wiring (source inspection)", () => {
     assert.match(initSource, /ui\.settingsRow\(/);
   });
 
-  it("stores the model configuration through Store.Value and plugin.toml [[stores]]", () => {
-    assert.match(initSource, /store\?\.Value<ModelConfig>\("modelConfig"/);
+  it("stores the settings through Store.Value and plugin.toml [[stores]]", () => {
+    assert.match(
+      initSource,
+      /store\?\.Value<PluginSettings>\("modelConfig",\s*resolveSettings\(ctx\.options,\s*undefined\)\)/,
+    );
     const toml = readFileSync(
       fileURLToPath(new URL("../plugin.toml", import.meta.url)),
       "utf8",
@@ -186,9 +189,9 @@ describe("init.ts signal wiring (source inspection)", () => {
     assert.match(toml, /\[\[stores\]\]\s*name\s*=\s*"modelConfig"/);
   });
 
-  it("re-applies the stored config when another window changes it", () => {
-    assert.match(initSource, /attachSignal\(configStore\?\.Changed,/);
-    assert.match(initSource, /applyConfig\(resolveModelConfig\(ctx\.options,\s*stored\)\)/);
+  it("re-applies the stored settings when another window changes them", () => {
+    assert.match(initSource, /attachSignal\(settingsStore\?\.Changed,/);
+    assert.match(initSource, /applySettings\(resolveSettings\(ctx\.options,\s*stored\)\)/);
   });
 
   it("refreshes the pill when the controller state changes", () => {
@@ -200,5 +203,36 @@ describe("init.ts signal wiring (source inspection)", () => {
     assert.match(initSource, /ctx\.CreateSignal<\[\]>\(\)/);
     assert.match(initSource, /refresh\.Version\(\)/);
     assert.match(initSource, /refresh\.Fire\(\)/);
+  });
+});
+
+describe("built gui/init.js (schema-driven settings and session context)", () => {
+  const bundle = readFileSync(
+    fileURLToPath(new URL("../init.js", import.meta.url)),
+    "utf8",
+  );
+
+  it("iterates the settings schema to build rows and editors", () => {
+    assert.match(bundle, /for \(const def of SETTINGS_SCHEMA\)/);
+    assert.match(bundle, /ctx\.CreateEditor\(/);
+    assert.match(bundle, /ui\.slider\(/);
+    assert.match(bundle, /ui\.field\(/);
+    assert.match(bundle, /ui\.settingsList\(/);
+  });
+
+  it("keeps the two pre-existing settings row ids", () => {
+    assert.ok(bundle.includes("prompt-optimizer.use-custom-model"));
+    assert.ok(bundle.includes("prompt-optimizer.custom-model"));
+  });
+
+  it("reads the routed session context and forwards the configured timeout", () => {
+    assert.match(bundle, /collectSessionContext\(server, sessionId, settings\)/);
+    assert.match(bundle, /sessions\?\.Routed\(\)/);
+    assert.match(bundle, /requestTimeoutMs: settings\.requestTimeoutSeconds \* 1e3/);
+  });
+
+  it("applies stored settings changes through resolveSettings", () => {
+    assert.match(bundle, /attachSignal\(settingsStore\?\.Changed,/);
+    assert.match(bundle, /applySettings\(resolveSettings\(ctx\.options, stored\)\)/);
   });
 });

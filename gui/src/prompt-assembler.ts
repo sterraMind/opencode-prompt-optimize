@@ -14,7 +14,8 @@ Rules:
 2. Preserve all @-mentions and file references.
 3. Do NOT invent project facts, file paths, or technical details not present in the draft or provided context.
 4. If information is insufficient, list the missing items under "Open Questions" instead of guessing.
-5. Output in the exact structure below.
+5. When a Recent Conversation section is present, resolve references in the draft (such as "the error above", "do the same", or pronouns) using it, and write the rewritten prompt so it is understandable on its own without the conversation.
+6. Output in the exact structure below.
 
 Output format:
 ## Goal
@@ -33,16 +34,26 @@ Output format:
 <bullet list of items needing user confirmation, or "None" if none>`;
 
 /**
- * Build the full optimization request from user draft and optional context.
+ * Build the full optimization request from the user draft, the recent
+ * conversation block, and the optional project context block.
+ *
+ * Section order: system prompt, `## User Draft`, `## Recent Conversation`
+ * (when present), `## Project Context` (when present).
  */
 export function buildOptimizationRequest(
   draft: string,
-  contextBlock?: string,
+  contextBlock = "",
+  sessionBlock = "",
 ): string {
   const parts: string[] = [];
   parts.push(OPTIMIZATION_SYSTEM_PROMPT);
   parts.push("---");
   parts.push("## User Draft\n" + draft.trim());
+  const session = sessionBlock.trim();
+  if (session !== "") {
+    parts.push("---");
+    parts.push(session);
+  }
   if (contextBlock) {
     parts.push("---");
     parts.push("## Project Context");

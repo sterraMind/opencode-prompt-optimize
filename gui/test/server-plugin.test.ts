@@ -7,11 +7,12 @@ import assert from "node:assert/strict";
 import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import {
+import plugin, {
   collectServerContext,
   buildOptimizedText,
   renderOptimizedResult,
 } from "../index.ts";
+import { DEFAULT_SETTINGS } from "../src/settings-schema.ts";
 
 async function withFixture(
   run: (dir: string) => Promise<void>,
@@ -42,6 +43,32 @@ test("collectServerContext includes AGENTS.md, README, architecture docs, struct
     assert.match(context, /### Mentioned: src\/main\.ts\nexport const main = 1;/);
     assert.doesNotMatch(context, /SECRET=do-not-read/);
   });
+});
+
+test("collectServerContext honors settings: contextMaxChars collects more and contextEnabled false returns empty", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "prompt-optimizer-budget-"));
+  try {
+    await writeFile(join(dir, "AGENTS.md"), "Rules");
+    await mkdir(join(dir, "docs"));
+    await writeFile(join(dir, "docs", "guide.md"), "A".repeat(15000) + "TAIL-MARKER");
+
+    const defaults = await collectServerContext(dir);
+    const wide = await collectServerContext(dir, [], {
+      ...DEFAULT_SETTINGS,
+      contextMaxChars: 20000,
+    });
+    assert.ok(wide.length > defaults.length, "a larger budget must collect more characters");
+    assert.ok(wide.includes("TAIL-MARKER"));
+    assert.ok(!defaults.includes("TAIL-MARKER"));
+
+    const disabled = await collectServerContext(dir, [], {
+      ...DEFAULT_SETTINGS,
+      contextEnabled: false,
+    });
+    assert.equal(disabled, "");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });
 
 test("buildOptimizedText reads project context and accepts a custom model option", async () => {
@@ -91,6 +118,112 @@ test("buildOptimizedText honors custom model mode and rejects invalid custom mod
       modelMode: "composer",
     });
     assert.equal(composer.model, undefined);
+  });
+});
+
+interface OptimizeCommand {
+  name: string;
+  execute: (input: {
+    sessionID: string;
+    prompt: { text: string; files?: unknown[] };
+    delivery?: unknown;
+  }) => Promise<void>;
+}
+
+function fakeOptimizeContext(
+  dir: string,
+  sessionContext: (() => Promise<{ messages: unknown[] }>) | undefined,
+) {
+  const state: {
+    commands: OptimizeCommand[];
+    request?: { prompt: string; model?: unknown };
+    reply?: Record<string, unknown>;
+  } = { commands: [] };
+  const ctx = {
+    location: { directory: dir },
+    options: {},
+    command: {
+      transform: async (callback: (editor: { add: (def: OptimizeCommand) => void }) => void) => {
+        callback({
+          add: (def) => {
+            state.commands.push(def);
+          },
+        });
+      },
+    },
+    experimental: {
+      generate: {
+        text: async (input: { prompt: string; model?: unknown }) => {
+          state.request = input;
+          return { text: "## Goal\nFixed" };
+        },
+      },
+    },
+    session: {
+      get: async () => ({ location: { directory: dir } }),
+      ...(sessionContext !== undefined ? { context: sessionContext } : {}),
+      prompt: async (input: Record<string, unknown>) => {
+        state.reply = input;
+      },
+    },
+  };
+  return { ctx, state };
+}
+
+test("/optimize includes recent session messages from ctx.session.context", async () => {
+  await withFixture(async (dir) => {
+    const { ctx, state } = fakeOptimizeContext(dir, async () => ({
+      messages: [
+        { role: "user", content: "The test fails" },
+        { role: "assistant", content: "Let me check the test" },
+      ],
+    }));
+    await plugin.setup(ctx as never);
+    assert.equal(state.commands.length, 1);
+    assert.equal(state.commands[0].name, "optimize");
+
+    await state.commands[0].execute({
+      sessionID: "ses-1",
+      prompt: { text: "Fix the test above" },
+      delivery: "steer",
+    });
+
+    const prompt = state.request?.prompt ?? "";
+    assert.match(
+      prompt,
+      /## Recent Conversation\n\n\[user\] The test fails\n\n\[assistant\] Let me check the test/,
+    );
+    const sessionIndex = prompt.indexOf("## Recent Conversation");
+    const contextIndex = prompt.indexOf("## Project Context");
+    assert.ok(sessionIndex > 0, "session section must be present");
+    assert.ok(contextIndex > sessionIndex, "session section sits before project context");
+    assert.equal(state.reply?.text, "## Goal\nFixed");
+  });
+});
+
+test("/optimize continues without session context when ctx.session.context fails or is missing", async () => {
+  await withFixture(async (dir) => {
+    const throwing = fakeOptimizeContext(dir, async () => {
+      throw new Error("session store unavailable");
+    });
+    await plugin.setup(throwing.ctx as never);
+    await throwing.state.commands[0].execute({
+      sessionID: "ses-1",
+      prompt: { text: "Fix the test" },
+    });
+    assert.ok(throwing.state.request !== undefined, "the model call must still run");
+    assert.ok(!throwing.state.request!.prompt.includes("## Recent Conversation"));
+    assert.equal(throwing.state.reply?.text, "## Goal\nFixed");
+
+    const missing = fakeOptimizeContext(dir, undefined);
+    await plugin.setup(missing.ctx as never);
+    await missing.state.commands[0].execute({
+      sessionID: "ses-1",
+      prompt: { text: "Fix the test" },
+    });
+    assert.ok(missing.state.request !== undefined);
+    assert.ok(!missing.state.request!.prompt.includes("## Recent Conversation"));
+    assert.equal(missing.state.reply?.text, "## Goal\nFixed");
   });
 });
 

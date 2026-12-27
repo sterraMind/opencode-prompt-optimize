@@ -2,6 +2,8 @@
  * Shared type definitions for the prompt optimizer plugin.
  */
 
+import { DEFAULT_SETTINGS, contextConfigFrom } from "./settings-schema.ts";
+
 /** Structured output from the prompt optimization system prompt. */
 export interface OptimizedPrompt {
   /** The user's goal or intent. */
@@ -69,6 +71,8 @@ export interface ProjectContext {
   topLevelEntries: string[];
   /** Files explicitly mentioned with @ in the draft. */
   mentionedFiles: Record<string, string>;
+  /** Markdown files read from the configured doc directories, keyed "dir/name". */
+  docFiles?: Record<string, string>;
 }
 
 /** Configuration for the context collector. */
@@ -79,26 +83,16 @@ export interface ContextConfig {
   maxChars: number;
   /** Whether to include @-mentioned files. Default: true. */
   includeMentions: boolean;
+  /** Maximum size of a single file in bytes. Default: 32768. */
+  maxFileBytes: number;
+  /** Project-relative directories whose markdown files are read. Default: ["doc", "docs"]. */
+  docDirectories: string[];
+  /** Case-insensitive substrings; a file whose name contains one is excluded. */
+  excludedKeywords: string[];
 }
 
-/** Default context configuration. */
-export const DEFAULT_CONTEXT_CONFIG: ContextConfig = {
-  enabled: true,
-  maxChars: 8000,
-  includeMentions: true,
-};
-
-/** Files and patterns excluded from context collection. */
-export const EXCLUDED_PATTERNS: RegExp[] = [
-  /\.env/i,
-  /\.git\//,
-  /key/i,
-  /secret/i,
-  /credential/i,
-  /password/i,
-  /token/i,
-  /auth/i,
-];
+/** Default context configuration, derived from the settings schema defaults. */
+export const DEFAULT_CONTEXT_CONFIG: ContextConfig = contextConfigFrom(DEFAULT_SETTINGS);
 
 /** Model entry from the host's Models service (contract 1.22 shape). */
 export interface ModelEntry {

@@ -81,6 +81,12 @@ describe("completeViaHostServer", () => {
     assert.equal(calls[0].options?.timeout, 45);
   });
 
+  test("sends the default 120 second deadline when no timeout is configured", async () => {
+    const { server, calls } = serverReturning(OK_TEXT);
+    await completeViaHostServer({ server }, { providerId: "p", modelId: "m", prompt: "d" });
+    assert.equal(calls[0].options?.timeout, 120);
+  });
+
   test("accepts a bare { text } response", async () => {
     const { server } = serverReturning({ ok: true, status: 200, json: { text: "bare" }, text: "" });
     const text = await completeViaHostServer(

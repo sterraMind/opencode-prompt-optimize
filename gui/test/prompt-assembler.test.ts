@@ -34,6 +34,38 @@ describe("prompt-assembler", () => {
       assert.ok(result.includes("@src/auth.ts"));
       assert.ok(result.includes("@src/utils.ts"));
     });
+
+    it("orders sections as system prompt, user draft, recent conversation, project context", () => {
+      const result = buildOptimizationRequest(
+        "Fix bug",
+        "### AGENTS.md\nRules",
+        "## Recent Conversation\n\n[user] hi",
+      );
+      assert.ok(result.startsWith(OPTIMIZATION_SYSTEM_PROMPT));
+      const draftIndex = result.indexOf("## User Draft");
+      const sessionIndex = result.indexOf("## Recent Conversation");
+      const contextIndex = result.indexOf("## Project Context");
+      assert.ok(draftIndex > 0, "user draft must be present");
+      assert.ok(sessionIndex > draftIndex, "conversation comes after the draft");
+      assert.ok(contextIndex > sessionIndex, "project context comes after the conversation");
+    });
+
+    it("omits the conversation section when the session block is empty", () => {
+      const result = buildOptimizationRequest("Fix bug", "### AGENTS.md\nRules", "");
+      assert.ok(result.includes("## Project Context"));
+      assert.ok(!result.includes("## Recent Conversation"));
+    });
+
+    it("includes the conversation section without project context", () => {
+      const result = buildOptimizationRequest("Fix bug", "", "## Recent Conversation\n\n[user] hi");
+      assert.ok(result.includes("## Recent Conversation"));
+      assert.ok(!result.includes("## Project Context"));
+    });
+
+    it("instructs the model to resolve references from the conversation", () => {
+      assert.match(OPTIMIZATION_SYSTEM_PROMPT, /Recent Conversation/);
+      assert.match(OPTIMIZATION_SYSTEM_PROMPT, /resolve references/i);
+    });
   });
 
   describe("parseOptimizedPrompt", () => {

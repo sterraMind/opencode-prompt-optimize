@@ -16,6 +16,7 @@ import {
   ModelUnavailableError,
   NoModelsAvailableError,
   describeError,
+  type CompletionRequest,
   type CompletionService,
   type ModelCatalogService,
 } from "../src/model-adapter.ts";
@@ -255,6 +256,39 @@ describe("ModelAdapter call errors", () => {
     const result = await adapter.optimize("draft");
     assert.equal(result.ok, false);
     assert.match(result.error ?? "", /empty response/i);
+  });
+
+  test("forwards requestTimeoutMs to the completion request", async () => {
+    let seen: CompletionRequest | undefined;
+    const adapter = new ModelAdapter({
+      catalog: catalogOf(CATALOG),
+      completion: {
+        complete: async (request) => {
+          seen = request;
+          return "ok";
+        },
+      },
+    });
+    adapter.setComposerModel({ providerId: "openai", modelId: "gpt-4" });
+    const result = await adapter.optimize("draft", { requestTimeoutMs: 45_000 });
+    assert.equal(result.ok, true);
+    assert.equal(seen?.requestTimeoutMs, 45_000);
+  });
+
+  test("leaves requestTimeoutMs unset when no timeout is configured", async () => {
+    let seen: CompletionRequest | undefined;
+    const adapter = new ModelAdapter({
+      catalog: catalogOf(CATALOG),
+      completion: {
+        complete: async (request) => {
+          seen = request;
+          return "ok";
+        },
+      },
+    });
+    adapter.setComposerModel({ providerId: "openai", modelId: "gpt-4" });
+    await adapter.optimize("draft");
+    assert.equal(seen?.requestTimeoutMs, undefined);
   });
 
   test("describeError maps the known error classes", () => {

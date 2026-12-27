@@ -51,23 +51,6 @@ function parseModelRef(ref) {
 function formatModelRef(ref) {
   return `${ref.providerId}/${ref.modelId}`;
 }
-function normalizeModelConfig(value) {
-  if (typeof value !== "object" || value === null) return null;
-  const raw = value;
-  if (raw.mode !== "composer" && raw.mode !== "custom") return null;
-  if (raw.customModel !== void 0 && typeof raw.customModel !== "string") return null;
-  const customModel = typeof raw.customModel === "string" ? raw.customModel.trim() : "";
-  return { mode: raw.mode, customModel };
-}
-function configFromOptions(options) {
-  const opts = options ?? {};
-  const mode = opts.modelMode === "custom" ? "custom" : "composer";
-  const customModel = typeof opts.model === "string" ? opts.model.trim() : "";
-  return { mode, customModel };
-}
-function resolveModelConfig(options, stored) {
-  return normalizeModelConfig(stored) ?? configFromOptions(options);
-}
 
 // gui/src/model-adapter.ts
 var NoModelsAvailableError = class extends Error {
@@ -235,7 +218,13 @@ var ModelAdapter = class {
         throw new ModelUnavailableError(model.providerId, model.modelId);
       }
       const text = await this.completion.complete(
-        { model, prompt, directory: options.directory, signal: options.signal },
+        {
+          model,
+          prompt,
+          directory: options.directory,
+          signal: options.signal,
+          requestTimeoutMs: options.requestTimeoutMs
+        },
         options.signal
       );
       if (typeof text !== "string" || text.trim() === "") {
@@ -418,6 +407,27 @@ var MESSAGES_EN = {
   "settings.customModel.title": "Custom model",
   "settings.customModel.description": "Used only when the switch above is on. A missing model is reported as an error and never replaced by the composer model.",
   "settings.chooseModel": "Choose a model",
+  "settings.sectionProjectContext": "Project Context",
+  "settings.sectionSessionContext": "Session Context",
+  "settings.sectionRequest": "Request",
+  "settings.contextEnabled.title": "Include project context",
+  "settings.contextEnabled.description": "Attach AGENTS.md, README files and documentation to the optimization request.",
+  "settings.contextMaxChars.title": "Maximum context characters",
+  "settings.contextMaxChars.description": "Rough upper limit for the collected project context.",
+  "settings.contextMaxFileKb.title": "Maximum file size (KiB)",
+  "settings.contextMaxFileKb.description": "Individual context files larger than this are skipped.",
+  "settings.contextIncludeMentions.title": "Include mentioned files",
+  "settings.contextIncludeMentions.description": "Read files mentioned with @ in the draft.",
+  "settings.contextDocDirectories.title": "Documentation directories",
+  "settings.contextDocDirectories.description": "Comma-separated directories whose Markdown files are collected.",
+  "settings.contextExcludedKeywords.title": "Excluded keywords",
+  "settings.contextExcludedKeywords.description": "Comma-separated keywords; files whose paths contain them are skipped.",
+  "settings.sessionContextMessages.title": "Recent conversation messages",
+  "settings.sessionContextMessages.description": "How many recent conversation messages to include. Set to 0 to disable.",
+  "settings.sessionContextMaxChars.title": "Conversation character limit",
+  "settings.sessionContextMaxChars.description": "Rough upper limit for the collected conversation text.",
+  "settings.requestTimeoutSeconds.title": "Request timeout (seconds)",
+  "settings.requestTimeoutSeconds.description": "How long to wait for the model before giving up.",
   "pill.idle": "Optimize Prompt",
   "pill.running": "Optimizing...",
   "pill.succeeded": "Optimized",
@@ -779,7 +789,8 @@ Rules:
 2. Preserve all @-mentions and file references.
 3. Do NOT invent project facts, file paths, or technical details not present in the draft or provided context.
 4. If information is insufficient, list the missing items under "Open Questions" instead of guessing.
-5. Output in the exact structure below.
+5. When a Recent Conversation section is present, resolve references in the draft (such as "the error above", "do the same", or pronouns) using it, and write the rewritten prompt so it is understandable on its own without the conversation.
+6. Output in the exact structure below.
 
 Output format:
 ## Goal
@@ -796,11 +807,16 @@ Output format:
 
 ## Open Questions
 <bullet list of items needing user confirmation, or "None" if none>`;
-function buildOptimizationRequest(draft, contextBlock) {
+function buildOptimizationRequest(draft, contextBlock = "", sessionBlock = "") {
   const parts = [];
   parts.push(OPTIMIZATION_SYSTEM_PROMPT);
   parts.push("---");
   parts.push("## User Draft\n" + draft.trim());
+  const session = sessionBlock.trim();
+  if (session !== "") {
+    parts.push("---");
+    parts.push(session);
+  }
   if (contextBlock) {
     parts.push("---");
     parts.push("## Project Context");
@@ -818,26 +834,225 @@ function extractMentions(draft) {
   return [...mentions];
 }
 
-// gui/src/types.ts
-var DEFAULT_CONTEXT_CONFIG = {
-  enabled: true,
-  maxChars: 8e3,
-  includeMentions: true
-};
-var EXCLUDED_PATTERNS = [
-  /\.env/i,
-  /\.git\//,
-  /key/i,
-  /secret/i,
-  /credential/i,
-  /password/i,
-  /token/i,
-  /auth/i
+// gui/src/settings-schema.ts
+var SETTINGS_SCHEMA = [
+  {
+    key: "modelMode",
+    group: "model",
+    label: "model-mode",
+    default: "composer",
+    optionKey: "modelMode",
+    titleKey: "settings.useCustomModel.title",
+    descriptionKey: "settings.useCustomModel.description",
+    id: "prompt-optimizer.use-custom-model"
+  },
+  {
+    key: "customModel",
+    group: "model",
+    label: "model",
+    default: "",
+    optionKey: "model",
+    titleKey: "settings.customModel.title",
+    descriptionKey: "settings.customModel.description",
+    id: "prompt-optimizer.custom-model"
+  },
+  {
+    key: "contextEnabled",
+    group: "projectContext",
+    label: "boolean",
+    default: true,
+    optionKey: "contextEnabled",
+    titleKey: "settings.contextEnabled.title",
+    descriptionKey: "settings.contextEnabled.description"
+  },
+  {
+    key: "contextMaxChars",
+    group: "projectContext",
+    label: "number",
+    default: 8e3,
+    min: 1e3,
+    max: 5e4,
+    step: 500,
+    optionKey: "contextMaxChars",
+    titleKey: "settings.contextMaxChars.title",
+    descriptionKey: "settings.contextMaxChars.description"
+  },
+  {
+    key: "contextMaxFileKb",
+    group: "projectContext",
+    label: "number",
+    default: 32,
+    min: 4,
+    max: 1024,
+    step: 4,
+    optionKey: "contextMaxFileKb",
+    titleKey: "settings.contextMaxFileKb.title",
+    descriptionKey: "settings.contextMaxFileKb.description"
+  },
+  {
+    key: "contextIncludeMentions",
+    group: "projectContext",
+    label: "boolean",
+    default: true,
+    optionKey: "contextIncludeMentions",
+    titleKey: "settings.contextIncludeMentions.title",
+    descriptionKey: "settings.contextIncludeMentions.description"
+  },
+  {
+    key: "contextDocDirectories",
+    group: "projectContext",
+    label: "string-list",
+    default: ["doc", "docs"],
+    optionKey: "contextDocDirectories",
+    titleKey: "settings.contextDocDirectories.title",
+    descriptionKey: "settings.contextDocDirectories.description"
+  },
+  {
+    key: "contextExcludedKeywords",
+    group: "projectContext",
+    label: "string-list",
+    default: [".env", ".git/", "key", "secret", "credential", "password", "token", "auth"],
+    optionKey: "contextExcludedKeywords",
+    titleKey: "settings.contextExcludedKeywords.title",
+    descriptionKey: "settings.contextExcludedKeywords.description"
+  },
+  {
+    key: "sessionContextMessages",
+    group: "sessionContext",
+    label: "number",
+    default: 6,
+    min: 0,
+    max: 40,
+    step: 1,
+    optionKey: "sessionContextMessages",
+    titleKey: "settings.sessionContextMessages.title",
+    descriptionKey: "settings.sessionContextMessages.description"
+  },
+  {
+    key: "sessionContextMaxChars",
+    group: "sessionContext",
+    label: "number",
+    default: 6e3,
+    min: 500,
+    max: 5e4,
+    step: 500,
+    optionKey: "sessionContextMaxChars",
+    titleKey: "settings.sessionContextMaxChars.title",
+    descriptionKey: "settings.sessionContextMaxChars.description"
+  },
+  {
+    key: "requestTimeoutSeconds",
+    group: "request",
+    label: "number",
+    default: 120,
+    min: 5,
+    max: 300,
+    step: 5,
+    optionKey: "requestTimeoutSeconds",
+    titleKey: "settings.requestTimeoutSeconds.title",
+    descriptionKey: "settings.requestTimeoutSeconds.description"
+  }
 ];
+var DEFAULT_SETTINGS = buildDefaults();
+var LEGACY_OPTION_KEYS = {
+  model: "customModel"
+};
+var LEGACY_STORED_KEYS = {
+  mode: "modelMode"
+};
+function buildDefaults() {
+  const defaults = {};
+  for (const def of SETTINGS_SCHEMA) {
+    defaults[def.key] = Array.isArray(def.default) ? [...def.default] : def.default;
+  }
+  return defaults;
+}
+function parseStringList(value) {
+  const items = Array.isArray(value) ? value.filter((item) => typeof item === "string") : typeof value === "string" ? value.split(",") : [];
+  const result = [];
+  for (const raw of items) {
+    const item = raw.trim();
+    if (item !== "" && !result.includes(item)) {
+      result.push(item);
+    }
+  }
+  return result;
+}
+function clampNumber(value, def) {
+  const rounded = Math.round(value);
+  const min = def.min ?? -Infinity;
+  const max = def.max ?? Infinity;
+  return Math.min(max, Math.max(min, rounded));
+}
+function coerceSetting(def, value) {
+  switch (def.label) {
+    case "model-mode":
+      return value === "custom" ? "custom" : "composer";
+    case "model":
+      return typeof value === "string" ? value.trim() : "";
+    case "boolean":
+      return typeof value === "boolean" ? value : void 0;
+    case "number": {
+      if (typeof value !== "number" || !Number.isFinite(value)) return void 0;
+      return clampNumber(value, def);
+    }
+    case "string-list":
+      if (typeof value === "string" || Array.isArray(value)) return parseStringList(value);
+      return void 0;
+  }
+}
+function readSource(source) {
+  return source ?? {};
+}
+function resolveSettings(options, stored) {
+  const opts = readSource(options);
+  const storedRecord = typeof stored === "object" && stored !== null && !Array.isArray(stored) ? stored : void 0;
+  const result = {};
+  for (const def of SETTINGS_SCHEMA) {
+    let value = Array.isArray(def.default) ? [...def.default] : def.default;
+    const optionKey = def.optionKey ?? def.key;
+    const legacyOption = Object.keys(LEGACY_OPTION_KEYS).find(
+      (alias) => LEGACY_OPTION_KEYS[alias] === def.key
+    );
+    const optionValue = opts[optionKey] !== void 0 ? opts[optionKey] : legacyOption !== void 0 ? opts[legacyOption] : void 0;
+    if (optionValue !== void 0) {
+      const coerced = coerceSetting(def, optionValue);
+      if (coerced !== void 0) value = coerced;
+    }
+    if (storedRecord !== void 0) {
+      const legacyStored = Object.keys(LEGACY_STORED_KEYS).find(
+        (alias) => LEGACY_STORED_KEYS[alias] === def.key
+      );
+      const storedValue = storedRecord[def.key] !== void 0 ? storedRecord[def.key] : legacyStored !== void 0 ? storedRecord[legacyStored] : void 0;
+      if (storedValue !== void 0) {
+        const coerced = coerceSetting(def, storedValue);
+        if (coerced !== void 0) value = coerced;
+      }
+    }
+    result[def.key] = value;
+  }
+  return result;
+}
+function contextConfigFrom(settings) {
+  return {
+    enabled: settings.contextEnabled,
+    maxChars: settings.contextMaxChars,
+    includeMentions: settings.contextIncludeMentions,
+    maxFileBytes: settings.contextMaxFileKb * 1024,
+    docDirectories: [...settings.contextDocDirectories],
+    excludedKeywords: [...settings.contextExcludedKeywords]
+  };
+}
+
+// gui/src/types.ts
+var DEFAULT_CONTEXT_CONFIG = contextConfigFrom(DEFAULT_SETTINGS);
 
 // gui/src/context-collector.ts
-function isExcluded(filename) {
-  return EXCLUDED_PATTERNS.some((pattern) => pattern.test(filename));
+function isExcluded(filename, keywords = DEFAULT_CONTEXT_CONFIG.excludedKeywords) {
+  const lower = filename.toLowerCase();
+  return keywords.some(
+    (keyword) => keyword !== "" && lower.includes(keyword.toLowerCase())
+  );
 }
 async function collectContext(projectDir, mentionedFiles = [], config = DEFAULT_CONTEXT_CONFIG, workspace) {
   if (!config.enabled || workspace === void 0) {
@@ -846,12 +1061,16 @@ async function collectContext(projectDir, mentionedFiles = [], config = DEFAULT_
   const context = {
     readmes: {},
     topLevelEntries: [],
-    mentionedFiles: {}
+    mentionedFiles: {},
+    docFiles: {}
   };
+  const docFiles = context.docFiles ?? {};
   let totalChars = 0;
+  const keywords = config.excludedKeywords;
+  const maxFileBytes = config.maxFileBytes ?? DEFAULT_CONTEXT_CONFIG.maxFileBytes;
   const agentsPath = joinPath(projectDir, "AGENTS.md");
-  const agentsContent = await safeReadFile(workspace, agentsPath);
-  if (agentsContent !== null && !isExcluded("AGENTS.md")) {
+  const agentsContent = await safeReadFile(workspace, agentsPath, maxFileBytes);
+  if (agentsContent !== null && !isExcluded("AGENTS.md", keywords)) {
     context.agentsMd = agentsContent;
     totalChars += agentsContent.length;
   }
@@ -861,9 +1080,9 @@ async function collectContext(projectDir, mentionedFiles = [], config = DEFAULT_
       const name = entry.name || basename(entry.path);
       context.topLevelEntries.push(name);
       if (totalChars >= config.maxChars) continue;
-      if (/^README/i.test(name) && !isExcluded(name)) {
+      if (/^README/i.test(name) && !isExcluded(name, keywords)) {
         const filePath = entry.path || joinPath(projectDir, name);
-        const content = await safeReadFile(workspace, filePath);
+        const content = await safeReadFile(workspace, filePath, maxFileBytes);
         if (content !== null) {
           context.readmes[name] = content;
           totalChars += content.length;
@@ -872,12 +1091,30 @@ async function collectContext(projectDir, mentionedFiles = [], config = DEFAULT_
     }
   } catch {
   }
+  for (const docDir of config.docDirectories) {
+    if (totalChars >= config.maxChars) break;
+    if (docDir.trim() === "") continue;
+    try {
+      const entries = await workspace.ListDirAsync(joinPath(projectDir, docDir));
+      const names = entries.filter((entry) => !entry.isDir && entry.name.toLowerCase().endsWith(".md")).map((entry) => entry.name || basename(entry.path)).sort();
+      for (const name of names) {
+        if (totalChars >= config.maxChars) break;
+        if (isExcluded(name, keywords)) continue;
+        const filePath = joinPath(joinPath(projectDir, docDir), name);
+        const content = await safeReadFile(workspace, filePath, maxFileBytes);
+        if (content === null) continue;
+        docFiles[`${docDir}/${name}`] = content;
+        totalChars += content.length;
+      }
+    } catch {
+    }
+  }
   if (config.includeMentions) {
     for (const filePath of mentionedFiles) {
       if (totalChars >= config.maxChars) break;
       const targetPath = joinPath(projectDir, filePath);
-      if (isExcluded(basename(targetPath))) continue;
-      const content = await safeReadFile(workspace, targetPath);
+      if (isExcluded(basename(targetPath), keywords)) continue;
+      const content = await safeReadFile(workspace, targetPath, maxFileBytes);
       if (content !== null) {
         context.mentionedFiles[filePath] = content;
         totalChars += content.length;
@@ -900,18 +1137,23 @@ ${content}`);
     parts.push(`### Top-level entries
 ${context.topLevelEntries.join(", ")}`);
   }
+  if (context.docFiles !== void 0) {
+    for (const [name, content] of Object.entries(context.docFiles)) {
+      parts.push(`### ${name}
+${content}`);
+    }
+  }
   for (const [name, content] of Object.entries(context.mentionedFiles)) {
     parts.push(`### Mentioned: ${name}
 ${content}`);
   }
   return parts.join("\n\n");
 }
-var MAX_FILE_BYTES = 32 * 1024;
-async function safeReadFile(workspace, filePath) {
+async function safeReadFile(workspace, filePath, maxFileBytes) {
   try {
     const info = await workspace.StatAsync(filePath);
     if (!info.exists || info.isDir) return null;
-    if (info.size > MAX_FILE_BYTES) return null;
+    if (info.size > maxFileBytes) return null;
     const result = await workspace.ReadFileAsync(filePath);
     return typeof result?.text === "string" ? result.text : null;
   } catch {
@@ -928,6 +1170,104 @@ function basename(path) {
   return parts[parts.length - 1] || path;
 }
 
+// gui/src/session-context.ts
+function asRecord2(value) {
+  return value !== null && typeof value === "object" && !Array.isArray(value) ? value : null;
+}
+function normalizeSessionMessages(messages) {
+  const list = Array.isArray(messages) ? messages : [];
+  const result = [];
+  for (const item of list) {
+    const record = asRecord2(item);
+    if (record === null) continue;
+    const info = asRecord2(record.info);
+    const roleSource = record.role ?? info?.role;
+    const role = roleSource === "user" || roleSource === "assistant" ? roleSource : null;
+    if (role === null) continue;
+    const texts = [];
+    const content = record.content;
+    if (typeof content === "string") {
+      if (content.trim() !== "") texts.push(content);
+    } else if (Array.isArray(content)) {
+      for (const part of content) {
+        const partRecord = asRecord2(part);
+        if (partRecord !== null && partRecord.type === "text" && typeof partRecord.text === "string" && partRecord.text.trim() !== "") {
+          texts.push(partRecord.text);
+        }
+      }
+    }
+    const parts = record.parts;
+    if (Array.isArray(parts)) {
+      for (const part of parts) {
+        const partRecord = asRecord2(part);
+        if (partRecord !== null && partRecord.type === "text" && typeof partRecord.text === "string" && partRecord.text.trim() !== "") {
+          texts.push(partRecord.text);
+        }
+      }
+    }
+    const text = texts.join("\n").trim();
+    if (text !== "") result.push({ role, text });
+  }
+  return result;
+}
+function selectRecentMessages(messages, maxMessages, maxChars) {
+  if (maxMessages <= 0 || messages.length === 0) return [];
+  const recent = messages.slice(Math.max(0, messages.length - maxMessages));
+  let budget = Math.max(0, maxChars);
+  const kept = [];
+  for (let i = recent.length - 1; i >= 0; i--) {
+    const message = recent[i];
+    const cost = message.text.length + 1;
+    if (cost > budget) break;
+    budget -= cost;
+    kept.unshift(message);
+  }
+  return kept;
+}
+function formatSessionContext(messages) {
+  const lines = messages.filter((message) => message.text.trim() !== "").map((message) => `[${message.role}] ${message.text}`);
+  if (lines.length === 0) return "";
+  return `## Recent Conversation
+
+${lines.join("\n\n")}`;
+}
+async function collectSessionContext(server, sessionId, settings) {
+  if (settings.sessionContextMessages <= 0) return "";
+  if (server === void 0 || sessionId === null || sessionId === void 0 || sessionId === "") {
+    return "";
+  }
+  try {
+    const id = typeof server.EncodeUri === "function" ? server.EncodeUri(sessionId) : encodeURIComponent(sessionId);
+    const response = await server.RequestAsync(
+      "GET",
+      `/api/session/${id}/message`,
+      void 0,
+      void 0
+    );
+    if (!response.ok || response.status < 200 || response.status >= 300) return "";
+    const messages = normalizeSessionMessages(extractMessageList(response.json));
+    const recent = selectRecentMessages(
+      messages,
+      settings.sessionContextMessages,
+      settings.sessionContextMaxChars
+    );
+    return formatSessionContext(recent);
+  } catch {
+    return "";
+  }
+}
+function extractMessageList(json) {
+  if (Array.isArray(json)) return json;
+  const record = asRecord2(json);
+  if (record !== null) {
+    if (Array.isArray(record.messages)) return record.messages;
+    if (Array.isArray(record.data)) return record.data;
+    const data = asRecord2(record.data);
+    if (data !== null && Array.isArray(data.messages)) return data.messages;
+  }
+  return [];
+}
+
 // gui/init.ts
 function safe(fn) {
   try {
@@ -935,6 +1275,13 @@ function safe(fn) {
   } catch {
     return void 0;
   }
+}
+var GROUP_ORDER = ["model", "projectContext", "sessionContext", "request"];
+function currentListValue(settings, key) {
+  return settings[key];
+}
+function joinList(value) {
+  return Array.isArray(value) ? value.filter((item) => typeof item === "string").join(", ") : "";
 }
 var init_default = import_plugin.default.defineWindow((ctx) => {
   const composer = ctx.GetService("Composer");
@@ -964,11 +1311,11 @@ var init_default = import_plugin.default.defineWindow((ctx) => {
     };
     return t(errorMessageKey(result.code), args);
   };
-  const configStore = safe(
-    () => store?.Value("modelConfig", resolveModelConfig(ctx.options, void 0))
+  const settingsStore = safe(
+    () => store?.Value("modelConfig", resolveSettings(ctx.options, void 0))
   );
   const refresh = ctx.CreateSignal();
-  let config = resolveModelConfig(ctx.options, safe(() => configStore?.Get()));
+  let settings = resolveSettings(ctx.options, safe(() => settingsStore?.Get()));
   let pill;
   const adapter = new ModelAdapter({
     catalog: {
@@ -976,7 +1323,7 @@ var init_default = import_plugin.default.defineWindow((ctx) => {
     },
     completion: {
       complete: (request) => completeViaHostServer(
-        { server, directory: directory() },
+        { server, directory: directory(), requestTimeoutMs: request.requestTimeoutMs },
         {
           providerId: request.model.providerId,
           modelId: request.model.modelId,
@@ -987,20 +1334,19 @@ var init_default = import_plugin.default.defineWindow((ctx) => {
       )
     }
   });
-  adapter.setConfig(config);
-  const applyConfig = (next) => {
-    config = next;
-    adapter.setConfig(next);
+  const applySettings = (next) => {
+    settings = next;
+    adapter.setConfig({ mode: next.modelMode, customModel: next.customModel });
     refresh.Fire();
     pill?.Refresh();
   };
-  const saveConfig = (next) => {
+  const saveSettings = (next) => {
     try {
-      configStore?.Set(next);
+      settingsStore?.Set(next);
     } catch (err) {
-      console.error("[prompt-optimizer] failed to save model configuration", err);
+      console.error("[prompt-optimizer] failed to save settings", err);
     }
-    applyConfig(next);
+    applySettings(next);
   };
   const controller = new GuiController({
     getComposerText: () => safe(() => composer.Text()) ?? "",
@@ -1015,10 +1361,16 @@ var init_default = import_plugin.default.defineWindow((ctx) => {
       adapter.setComposerModel(safe(() => composer.Model()) ?? null);
       const mentions = extractMentions(draft);
       const dir = directory();
-      const context = dir !== void 0 ? await collectContext(dir, mentions, void 0, workspace) : void 0;
+      const context = dir !== void 0 ? await collectContext(dir, mentions, contextConfigFrom(settings), workspace) : void 0;
       const contextBlock = context !== void 0 ? formatContext(context) : "";
-      const request = buildOptimizationRequest(draft, contextBlock);
-      const result = await adapter.optimize(request, { signal, directory: dir });
+      const sessionId = safe(() => sessions?.Routed()?.id) ?? null;
+      const sessionBlock = await collectSessionContext(server, sessionId, settings);
+      const request = buildOptimizationRequest(draft, contextBlock, sessionBlock);
+      const result = await adapter.optimize(request, {
+        signal,
+        directory: dir,
+        requestTimeoutMs: settings.requestTimeoutSeconds * 1e3
+      });
       if (!result.ok && controller.getStatus() !== "cancelled") {
         toastError(t("toast.failedTitle"), localizeError(result));
       }
@@ -1041,73 +1393,147 @@ var init_default = import_plugin.default.defineWindow((ctx) => {
     refresh.Fire();
     pill?.Refresh();
   });
-  attachSignal(configStore?.Changed, (stored) => {
-    applyConfig(resolveModelConfig(ctx.options, stored));
+  attachSignal(settingsStore?.Changed, (stored) => {
+    applySettings(resolveSettings(ctx.options, stored));
   });
   const asContribution = (value) => value === void 0 ? void 0 : value;
+  const listEditors = /* @__PURE__ */ new Map();
+  for (const def of SETTINGS_SCHEMA) {
+    if (def.label !== "string-list") continue;
+    const editor = safe(() => ctx.CreateEditor(joinList(currentListValue(settings, def.key))));
+    if (editor === void 0) continue;
+    listEditors.set(def.key, editor);
+    attachSignal(editor.Changed, () => {
+      const parsed = parseStringList(editor.Text());
+      const current = currentListValue(settings, def.key);
+      const currentList = Array.isArray(current) ? current.filter((item) => typeof item === "string") : [];
+      if (parsed.join("\0") === currentList.join("\0")) return;
+      saveSettings({ ...settings, [def.key]: parsed });
+    });
+  }
+  const syncListEditors = (current) => {
+    for (const def of SETTINGS_SCHEMA) {
+      if (def.label !== "string-list") continue;
+      const editor = listEditors.get(def.key);
+      if (editor === void 0) continue;
+      const expected = currentListValue(current, def.key);
+      const expectedList = Array.isArray(expected) ? expected : [];
+      const parsed = parseStringList(editor.Text());
+      if (parsed.join("\0") === expectedList.join("\0")) continue;
+      const text = joinList(expectedList);
+      if (editor.Text() !== text) editor.SetText(text);
+    }
+  };
+  const GROUP_TITLE_KEYS = {
+    model: "settings.sectionModel",
+    projectContext: "settings.sectionProjectContext",
+    sessionContext: "settings.sectionSessionContext",
+    request: "settings.sectionRequest"
+  };
+  const rowIdOf = (def) => def.id ?? `prompt-optimizer.${def.key}`;
+  const buildRow = (view, def, current, modelOptions) => {
+    const rowProps = {
+      id: rowIdOf(def),
+      title: t(def.titleKey),
+      description: t(def.descriptionKey)
+    };
+    switch (def.label) {
+      case "model-mode":
+        return ui.settingsRow(
+          rowProps,
+          ui.switch({
+            checked: current.modelMode === "custom",
+            onChange: view.Handler((event) => {
+              saveSettings({
+                ...current,
+                modelMode: event.checked === true ? "custom" : "composer"
+              });
+            })
+          })
+        );
+      case "model":
+        return ui.settingsRow(
+          rowProps,
+          ui.select({
+            value: current.customModel === "" ? void 0 : current.customModel,
+            placeholder: t("settings.chooseModel"),
+            options: modelOptions,
+            disabled: current.modelMode !== "custom",
+            onChange: view.Handler((event) => {
+              if (typeof event.value === "string") {
+                saveSettings({ ...current, customModel: event.value });
+              }
+            })
+          })
+        );
+      case "boolean": {
+        const checked = currentListValue(current, def.key);
+        return ui.settingsRow(
+          rowProps,
+          ui.switch({
+            checked: checked === true,
+            onChange: view.Handler((event) => {
+              saveSettings({ ...current, [def.key]: event.checked === true });
+            })
+          })
+        );
+      }
+      case "number": {
+        const value = currentListValue(current, def.key);
+        return ui.settingsRow(
+          rowProps,
+          ui.slider({
+            value: typeof value === "number" ? value : Number(def.default),
+            min: def.min,
+            max: def.max,
+            step: def.step,
+            showValue: true,
+            // Only persist when the user releases the slider, not during a drag.
+            onChange: (event) => {
+              if (event.committed !== true) return;
+              if (typeof event.numberValue !== "number") return;
+              saveSettings({ ...current, [def.key]: event.numberValue });
+            }
+          })
+        );
+      }
+      case "string-list": {
+        const editor = listEditors.get(def.key);
+        if (editor === void 0) return ui.settingsRow(rowProps);
+        return ui.settingsRow(rowProps, ui.field({ editor }));
+      }
+    }
+  };
   const registerSettingsPage = () => ctx.AddSettingsPage({
     id: "opencode-prompt-optimizer",
     title: t("settings.title"),
     description: t("settings.description"),
     icon: "sparkles",
-    entries: [
-      {
-        id: "prompt-optimizer.use-custom-model",
-        title: t("settings.useCustomModel.title"),
-        description: t("settings.useCustomModel.description")
-      },
-      {
-        id: "prompt-optimizer.custom-model",
-        title: t("settings.customModel.title"),
-        description: t("settings.customModel.description")
-      }
-    ],
+    entries: SETTINGS_SCHEMA.map((def) => ({
+      id: rowIdOf(def),
+      title: t(def.titleKey),
+      description: t(def.descriptionKey)
+    })),
     render: (view) => view.Memo(
       "prompt-optimizer-settings",
-      `${configStore?.Version() ?? 0}:${refresh.Version()}`,
+      `${settingsStore?.Version() ?? 0}:${refresh.Version()}`,
       () => {
-        const current = config;
+        const current = settings;
+        syncListEditors(current);
         const catalog = safe(() => models?.List()) ?? [];
-        const options = catalog.map((m) => ({
+        const modelOptions = catalog.map((m) => ({
           value: formatModelRef({ providerId: m.providerId, modelId: m.modelId }),
           label: `${m.name} (${m.providerId})`
         }));
-        return ui.settingsList({ title: t("settings.sectionModel") }, [
-          ui.settingsRow(
-            {
-              id: "prompt-optimizer.use-custom-model",
-              title: t("settings.useCustomModel.title"),
-              description: t("settings.useCustomModel.description")
-            },
-            ui.switch({
-              checked: current.mode === "custom",
-              onChange: view.Handler((event) => {
-                saveConfig({
-                  mode: event.checked === true ? "custom" : "composer",
-                  customModel: config.customModel
-                });
-              })
-            })
-          ),
-          ui.settingsRow(
-            {
-              id: "prompt-optimizer.custom-model",
-              title: t("settings.customModel.title"),
-              description: t("settings.customModel.description")
-            },
-            ui.select({
-              value: current.customModel === "" ? void 0 : current.customModel,
-              placeholder: t("settings.chooseModel"),
-              options,
-              disabled: current.mode !== "custom",
-              onChange: view.Handler((event) => {
-                if (typeof event.value === "string") {
-                  saveConfig({ mode: config.mode, customModel: event.value });
-                }
-              })
-            })
+        const groups = GROUP_ORDER.map(
+          (group) => ui.settingsList(
+            { title: t(GROUP_TITLE_KEYS[group]) },
+            SETTINGS_SCHEMA.filter((def) => def.group === group).map(
+              (def) => buildRow(view, def, current, modelOptions)
+            )
           )
-        ]);
+        );
+        return ui.col({}, groups);
       }
     )
   });

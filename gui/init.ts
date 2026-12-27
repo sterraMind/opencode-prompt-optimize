@@ -17,12 +17,15 @@
 import plugin from "@opencode/plugin";
 import type {
   Contribution,
+  Editor,
   ScriptSignal,
   StoreService,
   StoreValue,
   ToastService,
+  View,
 } from "@opencode/plugin";
 import * as ui from "@opencode/ui";
+import type { UiNode } from "@opencode/ui";
 import { ModelAdapter } from "./src/model-adapter.ts";
 import {
   completeViaHostServer,
@@ -38,11 +41,17 @@ import {
 import { GuiController } from "./src/gui-controller.ts";
 import { buildOptimizationRequest, extractMentions } from "./src/prompt-assembler.ts";
 import { collectContext, formatContext, type WorkspaceFs } from "./src/context-collector.ts";
+import { formatModelRef } from "./src/model-config.ts";
 import {
-  formatModelRef,
-  resolveModelConfig,
-  type ModelConfig,
-} from "./src/model-config.ts";
+  SETTINGS_SCHEMA,
+  contextConfigFrom,
+  parseStringList,
+  resolveSettings,
+  type PluginSettings,
+  type SettingDefinition,
+  type SettingGroup,
+} from "./src/settings-schema.ts";
+import { collectSessionContext } from "./src/session-context.ts";
 import type { ModelEntry, OptimizationResult } from "./src/types.ts";
 
 /** Host "Composer" service surface used by this plugin. */
@@ -64,9 +73,21 @@ interface ModelsService {
   Changed?: HostSignal;
 }
 
-/** Host "Sessions" service surface used by this plugin. */
+  /** Host "Sessions" service surface used by this plugin. */
 interface SessionsService {
+  Routed(): { id: string } | null;
   RoutedChanged?: HostSignal;
+}
+
+/** Host "Server" service surface used for session reads. */
+interface SessionServerService {
+  RequestAsync(
+    method: string,
+    path: string,
+    body?: unknown,
+    options?: unknown,
+  ): Promise<{ ok: boolean; status: number; json?: unknown; text: string; error?: string }>;
+  EncodeUri?(text: string): string;
 }
 
 function safe<T>(fn: () => T): T | undefined {
@@ -75,6 +96,21 @@ function safe<T>(fn: () => T): T | undefined {
   } catch {
     return undefined;
   }
+}
+
+/** Settings page group order. */
+const GROUP_ORDER: SettingGroup[] = ["model", "projectContext", "sessionContext", "request"];
+
+/** Read a setting value by schema key (typed loosely on purpose). */
+function currentListValue(settings: PluginSettings, key: string): unknown {
+  return (settings as unknown as Record<string, unknown>)[key];
+}
+
+/** Render a string list as the comma-separated editor text. */
+function joinList(value: unknown): string {
+  return Array.isArray(value)
+    ? value.filter((item): item is string => typeof item === "string").join(", ")
+    : "";
 }
 
 export default plugin.defineWindow((ctx) => {
@@ -124,19 +160,23 @@ export default plugin.defineWindow((ctx) => {
   };
 
   // ---------------------------------------------------------------------
-  // Model configuration (Store-backed, Settings page)
+  // Plugin settings (Store-backed, Settings page)
+  //
+  // The store name stays "modelConfig" for backward compatibility with the
+  // 1.1.0 layout; the stored value is now the full settings object. Legacy
+  // fields are mapped by resolveSettings (stored `mode` -> `modelMode`).
   // ---------------------------------------------------------------------
 
-  /** Persisted model configuration; declared under [[stores]] in plugin.toml. */
-  const configStore: StoreValue<ModelConfig> | undefined = safe(() =>
-    store?.Value<ModelConfig>("modelConfig", resolveModelConfig(ctx.options, undefined)),
+  /** Persisted settings; declared under [[stores]] in plugin.toml. */
+  const settingsStore: StoreValue<PluginSettings> | undefined = safe(() =>
+    store?.Value<PluginSettings>("modelConfig", resolveSettings(ctx.options, undefined)),
   );
 
   /** Redraw signal for the settings page memo and pill. */
   const refresh: ScriptSignal<[]> = ctx.CreateSignal<[]>();
 
-  /** Model configuration in effect (Store wins over plugin options). */
-  let config: ModelConfig = resolveModelConfig(ctx.options, safe(() => configStore?.Get()));
+  /** Settings in effect (stored value wins over plugin options). */
+  let settings: PluginSettings = resolveSettings(ctx.options, safe(() => settingsStore?.Get()));
 
   let pill: Contribution | undefined;
 
@@ -147,7 +187,7 @@ export default plugin.defineWindow((ctx) => {
     completion: {
       complete: (request) =>
         completeViaHostServer(
-          { server, directory: directory() },
+          { server, directory: directory(), requestTimeoutMs: request.requestTimeoutMs },
           {
             providerId: request.model.providerId,
             modelId: request.model.modelId,
@@ -158,23 +198,23 @@ export default plugin.defineWindow((ctx) => {
         ),
     },
   });
-  adapter.setConfig(config);
 
-  const applyConfig = (next: ModelConfig): void => {
-    config = next;
-    adapter.setConfig(next);
+  /** Push the model part of the settings into the adapter. */
+  const applySettings = (next: PluginSettings): void => {
+    settings = next;
+    adapter.setConfig({ mode: next.modelMode, customModel: next.customModel });
     refresh.Fire();
     pill?.Refresh();
   };
 
-  /** Persist a new configuration from the settings page. */
-  const saveConfig = (next: ModelConfig): void => {
+  /** Persist a new settings object from the settings page. */
+  const saveSettings = (next: PluginSettings): void => {
     try {
-      configStore?.Set(next);
+      settingsStore?.Set(next);
     } catch (err) {
-      console.error("[prompt-optimizer] failed to save model configuration", err);
+      console.error("[prompt-optimizer] failed to save settings", err);
     }
-    applyConfig(next);
+    applySettings(next);
   };
 
   // ---------------------------------------------------------------------
@@ -199,11 +239,21 @@ export default plugin.defineWindow((ctx) => {
       const dir = directory();
       const context =
         dir !== undefined
-          ? await collectContext(dir, mentions, undefined, workspace)
+          ? await collectContext(dir, mentions, contextConfigFrom(settings), workspace)
           : undefined;
       const contextBlock = context !== undefined ? formatContext(context) : "";
-      const request = buildOptimizationRequest(draft, contextBlock);
-      const result = await adapter.optimize(request, { signal, directory: dir });
+
+      // Recent conversation from the routed session; empty when disabled,
+      // when no session is routed, or when the request fails.
+      const sessionId = safe(() => sessions?.Routed()?.id) ?? null;
+      const sessionBlock = await collectSessionContext(server, sessionId, settings);
+
+      const request = buildOptimizationRequest(draft, contextBlock, sessionBlock);
+      const result = await adapter.optimize(request, {
+        signal,
+        directory: dir,
+        requestTimeoutMs: settings.requestTimeoutSeconds * 1000,
+      });
       if (!result.ok && controller.getStatus() !== "cancelled") {
         toastError(t("toast.failedTitle"), localizeError(result));
       }
@@ -234,14 +284,14 @@ export default plugin.defineWindow((ctx) => {
   // nothing from the previous session leaks into the new composer.
   attachSignal(sessions?.RoutedChanged, () => controller.onSessionChanged());
 
-  // The model catalog or the stored configuration changed (possibly from
-  // another window): re-apply the config and redraw.
+  // The model catalog or the stored settings changed (possibly from another
+  // window): re-resolve the settings and redraw.
   attachSignal(models?.Changed, () => {
     refresh.Fire();
     pill?.Refresh();
   });
-  attachSignal(configStore?.Changed, (stored?: unknown) => {
-    applyConfig(resolveModelConfig(ctx.options, stored));
+  attachSignal(settingsStore?.Changed, (stored?: unknown) => {
+    applySettings(resolveSettings(ctx.options, stored));
   });
 
   // ---------------------------------------------------------------------
@@ -254,71 +304,164 @@ export default plugin.defineWindow((ctx) => {
   const asContribution = (value: Contribution | void): Contribution | undefined =>
     value === undefined ? undefined : value;
 
+  // Text editors for the string-list settings. The host matches editors by
+  // creation order across hot reload, so they are created once here, in
+  // schema order, and re-synced whenever the settings change.
+  const listEditors = new Map<string, Editor>();
+  for (const def of SETTINGS_SCHEMA) {
+    if (def.label !== "string-list") continue;
+    const editor = safe(() => ctx.CreateEditor(joinList(currentListValue(settings, def.key))));
+    if (editor === undefined) continue;
+    listEditors.set(def.key, editor);
+    attachSignal(editor.Changed, () => {
+      const parsed = parseStringList(editor.Text());
+      const current = currentListValue(settings, def.key);
+      const currentList = Array.isArray(current)
+        ? current.filter((item): item is string => typeof item === "string")
+        : [];
+      if (parsed.join("\u0000") === currentList.join("\u0000")) return;
+      saveSettings({ ...settings, [def.key]: parsed });
+    });
+  }
+
+  /** Push settings values back into the string-list editors. */
+  const syncListEditors = (current: PluginSettings): void => {
+    for (const def of SETTINGS_SCHEMA) {
+      if (def.label !== "string-list") continue;
+      const editor = listEditors.get(def.key);
+      if (editor === undefined) continue;
+      const expected = currentListValue(current, def.key);
+      const expectedList = Array.isArray(expected) ? expected : [];
+      const parsed = parseStringList(editor.Text());
+      // The editor's own text already parses to the stored value (the user is
+      // typing, e.g. a trailing comma): leave the text alone.
+      if (parsed.join("\u0000") === expectedList.join("\u0000")) continue;
+      const text = joinList(expectedList);
+      if (editor.Text() !== text) editor.SetText(text);
+    }
+  };
+
+  const GROUP_TITLE_KEYS: Record<SettingGroup, string> = {
+    model: "settings.sectionModel",
+    projectContext: "settings.sectionProjectContext",
+    sessionContext: "settings.sectionSessionContext",
+    request: "settings.sectionRequest",
+  };
+
+  const rowIdOf = (def: SettingDefinition): string =>
+    def.id ?? `prompt-optimizer.${def.key}`;
+
+  const buildRow = (
+    view: View,
+    def: SettingDefinition,
+    current: PluginSettings,
+    modelOptions: Array<{ value: string; label: string }>,
+  ): UiNode => {
+    const rowProps = {
+      id: rowIdOf(def),
+      title: t(def.titleKey),
+      description: t(def.descriptionKey),
+    };
+    switch (def.label) {
+      case "model-mode":
+        return ui.settingsRow(
+          rowProps,
+          ui.switch({
+            checked: current.modelMode === "custom",
+            onChange: view.Handler((event) => {
+              saveSettings({
+                ...current,
+                modelMode: event.checked === true ? "custom" : "composer",
+              });
+            }),
+          }),
+        );
+      case "model":
+        return ui.settingsRow(
+          rowProps,
+          ui.select({
+            value: current.customModel === "" ? undefined : current.customModel,
+            placeholder: t("settings.chooseModel"),
+            options: modelOptions,
+            disabled: current.modelMode !== "custom",
+            onChange: view.Handler((event) => {
+              if (typeof event.value === "string") {
+                saveSettings({ ...current, customModel: event.value });
+              }
+            }),
+          }),
+        );
+      case "boolean": {
+        const checked = currentListValue(current, def.key);
+        return ui.settingsRow(
+          rowProps,
+          ui.switch({
+            checked: checked === true,
+            onChange: view.Handler((event) => {
+              saveSettings({ ...current, [def.key]: event.checked === true });
+            }),
+          }),
+        );
+      }
+      case "number": {
+        const value = currentListValue(current, def.key);
+        return ui.settingsRow(
+          rowProps,
+          ui.slider({
+            value: typeof value === "number" ? value : Number(def.default),
+            min: def.min,
+            max: def.max,
+            step: def.step,
+            showValue: true,
+            // Only persist when the user releases the slider, not during a drag.
+            onChange: (event) => {
+              if (event.committed !== true) return;
+              if (typeof event.numberValue !== "number") return;
+              saveSettings({ ...current, [def.key]: event.numberValue });
+            },
+          }),
+        );
+      }
+      case "string-list": {
+        const editor = listEditors.get(def.key);
+        if (editor === undefined) return ui.settingsRow(rowProps);
+        return ui.settingsRow(rowProps, ui.field({ editor }));
+      }
+    }
+  };
+
   const registerSettingsPage = (): Contribution | void =>
     ctx.AddSettingsPage({
       id: "opencode-prompt-optimizer",
       title: t("settings.title"),
       description: t("settings.description"),
       icon: "sparkles",
-      entries: [
-        {
-          id: "prompt-optimizer.use-custom-model",
-          title: t("settings.useCustomModel.title"),
-          description: t("settings.useCustomModel.description"),
-        },
-        {
-          id: "prompt-optimizer.custom-model",
-          title: t("settings.customModel.title"),
-          description: t("settings.customModel.description"),
-        },
-      ],
+      entries: SETTINGS_SCHEMA.map((def) => ({
+        id: rowIdOf(def),
+        title: t(def.titleKey),
+        description: t(def.descriptionKey),
+      })),
       render: (view) =>
         view.Memo(
           "prompt-optimizer-settings",
-          `${configStore?.Version() ?? 0}:${refresh.Version()}`,
+          `${settingsStore?.Version() ?? 0}:${refresh.Version()}`,
           () => {
-            const current = config;
+            const current = settings;
+            syncListEditors(current);
             const catalog = safe(() => models?.List()) ?? [];
-            const options = catalog.map((m) => ({
+            const modelOptions = catalog.map((m) => ({
               value: formatModelRef({ providerId: m.providerId, modelId: m.modelId }),
               label: `${m.name} (${m.providerId})`,
             }));
-            return ui.settingsList({ title: t("settings.sectionModel") }, [
-              ui.settingsRow(
-                {
-                  id: "prompt-optimizer.use-custom-model",
-                  title: t("settings.useCustomModel.title"),
-                  description: t("settings.useCustomModel.description"),
-                },
-                ui.switch({
-                  checked: current.mode === "custom",
-                  onChange: view.Handler((event) => {
-                    saveConfig({
-                      mode: event.checked === true ? "custom" : "composer",
-                      customModel: config.customModel,
-                    });
-                  }),
-                }),
+            const groups = GROUP_ORDER.map((group) =>
+              ui.settingsList(
+                { title: t(GROUP_TITLE_KEYS[group]) },
+                SETTINGS_SCHEMA.filter((def) => def.group === group).map((def) =>
+                  buildRow(view, def, current, modelOptions),
+                ),
               ),
-              ui.settingsRow(
-                {
-                  id: "prompt-optimizer.custom-model",
-                  title: t("settings.customModel.title"),
-                  description: t("settings.customModel.description"),
-                },
-                ui.select({
-                  value: current.customModel === "" ? undefined : current.customModel,
-                  placeholder: t("settings.chooseModel"),
-                  options,
-                  disabled: current.mode !== "custom",
-                  onChange: view.Handler((event) => {
-                    if (typeof event.value === "string") {
-                      saveConfig({ mode: config.mode, customModel: event.value });
-                    }
-                  }),
-                }),
-              ),
-            ]);
+            );
+            return ui.col({}, groups);
           },
         ),
     });

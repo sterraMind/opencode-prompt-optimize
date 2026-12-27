@@ -2,13 +2,17 @@
  * OpenCode server plugin entry — Prompt Optimizer (Web and TUI).
  *
  * Loaded by the core server (role "server", entry convention: "server" -> "index",
- * extension resolved from .ts by Bun/Node loaders). Registers the /optimize
+ * extension resolved by Bun/Node loaders). Registers the /optimize
  * command once, so Web and TUI both see it through /api/command.
  *
  * The optimization call goes through ctx.experimental.generate.text with an
  * optional model override (ctx.options.model = "providerID/modelId"). The
  * optimized prompt is written back to the invoking session with resume:false,
  * so the result is visible without starting an agent automatically.
+ *
+ * Recent conversation is read through ctx.session.context() and folded into the
+ * request as a "## Recent Conversation" block; any failure yields an empty block
+ * so optimization still proceeds without it.
  */
 
 import { readFile, readdir, stat } from "node:fs/promises";
@@ -19,8 +23,19 @@ import {
   formatOptimizedPrompt,
   extractMentions,
 } from "./src/prompt-assembler.ts";
-import { configFromOptions, parseModelRef } from "./src/model-config.ts";
-import { DEFAULT_CONTEXT_CONFIG, EXCLUDED_PATTERNS } from "./src/types.ts";
+import { parseModelRef } from "./src/model-config.ts";
+import {
+  DEFAULT_SETTINGS,
+  isExcludedName,
+  resolveSettings,
+  type PluginSettings,
+} from "./src/settings-schema.ts";
+import {
+  formatSessionContext,
+  normalizeSessionMessages,
+  selectRecentMessages,
+  type SessionMessage,
+} from "./src/session-context.ts";
 
 /** Minimal structural types mirroring the V2 server plugin command domain. */
 interface OptimizeInvocation {
@@ -60,6 +75,8 @@ interface PluginContext {
     get: (input: { sessionID: string }) => Promise<{
       location?: { directory?: string };
     }>;
+    /** Recent conversation for a session (AI SDK message shape). */
+    context?: (input: { sessionID: string }) => Promise<{ messages: unknown[] }>;
     prompt: (input: {
       text: string;
       sessionID: string;
@@ -71,16 +88,13 @@ interface PluginContext {
   };
 }
 
-const MAX_FILE_BYTES = 32 * 1024;
-
-function isExcluded(filename: string): boolean {
-  return EXCLUDED_PATTERNS.some((pattern) => pattern.test(filename));
-}
-
-async function safeRead(filePath: string): Promise<string | null> {
+async function safeRead(
+  filePath: string,
+  maxFileBytes: number,
+): Promise<string | null> {
   try {
     const info = await stat(filePath);
-    if (!info.isFile() || info.size > MAX_FILE_BYTES) return null;
+    if (!info.isFile() || info.size > maxFileBytes) return null;
     return await readFile(filePath, "utf8");
   } catch {
     return null;
@@ -89,18 +103,21 @@ async function safeRead(filePath: string): Promise<string | null> {
 
 /**
  * Collect project structure, instruction files and architecture docs from the
- * local workspace. Excludes keys, secrets and credentials; bounded by maxChars.
+ * local workspace. Excludes names matching the configured keywords; bounded by
+ * the configured character limit and per-file byte limit.
  */
 export async function collectServerContext(
   projectDir: string,
   mentionedFiles: string[] = [],
+  settings: PluginSettings = DEFAULT_SETTINGS,
 ): Promise<string> {
-  const config = DEFAULT_CONTEXT_CONFIG;
-  if (!config.enabled) return "";
+  if (!settings.contextEnabled) return "";
+  const maxFileBytes = settings.contextMaxFileKb * 1024;
+  const keywords = settings.contextExcludedKeywords;
   const parts: string[] = [];
-  let budget = config.maxChars;
+  let budget = settings.contextMaxChars;
 
-  const agents = await safeRead(join(projectDir, "AGENTS.md"));
+  const agents = await safeRead(join(projectDir, "AGENTS.md"), maxFileBytes);
   if (agents !== null) {
     parts.push(`### AGENTS.md\n${agents}`);
     budget -= agents.length;
@@ -120,15 +137,15 @@ export async function collectServerContext(
 
   for (const name of entries) {
     if (budget <= 0) break;
-    if (!/^README/i.test(name) || isExcluded(name)) continue;
-    const content = await safeRead(join(projectDir, name));
+    if (!/^README/i.test(name) || isExcludedName(name, keywords)) continue;
+    const content = await safeRead(join(projectDir, name), maxFileBytes);
     if (content === null) continue;
     parts.push(`### ${name}\n${content}`);
     budget -= content.length;
   }
 
-  // Architecture and design docs live in doc/ or docs/.
-  for (const dirName of ["doc", "docs"]) {
+  // Architecture and design docs live in the configured documentation folders.
+  for (const dirName of settings.contextDocDirectories) {
     if (budget <= 0) break;
     let docs: string[] = [];
     try {
@@ -140,8 +157,8 @@ export async function collectServerContext(
     }
     for (const name of docs) {
       if (budget <= 0) break;
-      if (isExcluded(name)) continue;
-      const content = await safeRead(join(projectDir, dirName, name));
+      if (isExcludedName(name, keywords)) continue;
+      const content = await safeRead(join(projectDir, dirName, name), maxFileBytes);
       if (content === null) continue;
       const slice = content.slice(0, Math.max(0, budget));
       parts.push(`### ${dirName}/${name}\n${slice}`);
@@ -149,11 +166,11 @@ export async function collectServerContext(
     }
   }
 
-  if (config.includeMentions) {
+  if (settings.contextIncludeMentions) {
     for (const file of mentionedFiles) {
       if (budget <= 0) break;
-      if (isExcluded(basename(file))) continue;
-      const content = await safeRead(join(projectDir, file));
+      if (isExcludedName(basename(file), keywords)) continue;
+      const content = await safeRead(join(projectDir, file), maxFileBytes);
       if (content === null) continue;
       const slice = content.slice(0, Math.max(0, budget));
       parts.push(`### Mentioned: ${file}\n${slice}`);
@@ -170,19 +187,26 @@ export async function buildOptimizedText(
   projectDir: string,
   options?: Record<string, unknown>,
   extraMentions: string[] = [],
+  sessionMessages: SessionMessage[] = [],
 ): Promise<{ text: string; model?: { providerID: string; id: string } }> {
+  const settings = resolveSettings(options, undefined);
   const mentions = [...extractMentions(draft), ...extraMentions];
-  const context = await collectServerContext(projectDir, mentions);
-  const request = buildOptimizationRequest(draft, context || undefined);
-  const config = configFromOptions(options);
+  const context = await collectServerContext(projectDir, mentions, settings);
+  const recent = selectRecentMessages(
+    sessionMessages,
+    settings.sessionContextMessages,
+    settings.sessionContextMaxChars,
+  );
+  const sessionBlock = formatSessionContext(recent);
+  const request = buildOptimizationRequest(draft, context || undefined, sessionBlock);
   const modelRef =
-    config.mode === "custom"
-      ? parseModelRef(config.customModel)
+    settings.modelMode === "custom"
+      ? parseModelRef(settings.customModel)
       : parseModelRef(options?.model);
   const model = modelRef
     ? { providerID: modelRef.providerId, id: modelRef.modelId }
     : undefined;
-  if (config.mode === "custom" && model === undefined) {
+  if (settings.modelMode === "custom" && model === undefined) {
     throw new Error(
       "Prompt optimizer custom model is invalid. Set plugin option \"model\" to \"providerID/modelID\" in opencode.json.",
     );
@@ -221,11 +245,26 @@ export default {
                 })
                 .filter((path) => path !== "")
             : [];
+
+          // Recent conversation is best-effort: any failure yields an empty block.
+          let sessionMessages: SessionMessage[] = [];
+          if (typeof ctx.session.context === "function") {
+            try {
+              const contextResult = await ctx.session.context({
+                sessionID: input.sessionID,
+              });
+              sessionMessages = normalizeSessionMessages(contextResult.messages);
+            } catch {
+              sessionMessages = [];
+            }
+          }
+
           const { text: request, model } = await buildOptimizedText(
             draft,
             projectDir,
             ctx.options,
             fileMentions,
+            sessionMessages,
           );
           const result = await ctx.experimental.generate.text({
             ...(model !== undefined ? { model } : {}),

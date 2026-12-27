@@ -12,6 +12,7 @@ import {
   interpolate,
   type I18nService,
 } from "../src/i18n.ts";
+import { SETTINGS_SCHEMA } from "../src/settings-schema.ts";
 
 const readCatalog = (name: string): Record<string, string> =>
   JSON.parse(
@@ -39,6 +40,26 @@ describe("i18n catalogs", () => {
         placeholders(MESSAGES_ZH[key]),
         `placeholders differ for ${key}`,
       );
+    }
+  });
+
+  it("defines every settings key and group header in both catalogs and both locale files", () => {
+    const en = readCatalog("en");
+    const zh = readCatalog("zh");
+    const keys = [
+      "settings.sectionModel",
+      "settings.sectionProjectContext",
+      "settings.sectionSessionContext",
+      "settings.sectionRequest",
+    ];
+    for (const def of SETTINGS_SCHEMA) {
+      keys.push(def.titleKey, def.descriptionKey);
+    }
+    for (const key of keys) {
+      assert.ok(MESSAGES_EN[key], `missing English text for ${key}`);
+      assert.ok(MESSAGES_ZH[key], `missing Chinese text for ${key}`);
+      assert.equal(en[key], MESSAGES_EN[key], `en.json drifted for ${key}`);
+      assert.equal(zh[key], MESSAGES_ZH[key], `zh.json drifted for ${key}`);
     }
   });
 });

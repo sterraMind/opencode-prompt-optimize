@@ -46,14 +46,20 @@ export function formatModelRef(ref: ModelRef): string {
   return `${ref.providerId}/${ref.modelId}`;
 }
 
-/** Normalize a persisted value; returns null when it is not a valid config. */
+/**
+ * Normalize a persisted value; returns null when it is not a valid config.
+ * Accepts both the dedicated model config (`mode`) and a full settings object
+ * stored under the same key (`modelMode`), so older and newer persisted
+ * shapes both resolve.
+ */
 export function normalizeModelConfig(value: unknown): ModelConfig | null {
   if (typeof value !== "object" || value === null) return null;
-  const raw = value as { mode?: unknown; customModel?: unknown };
-  if (raw.mode !== "composer" && raw.mode !== "custom") return null;
+  const raw = value as { mode?: unknown; modelMode?: unknown; customModel?: unknown };
+  const mode = raw.mode ?? raw.modelMode;
+  if (mode !== "composer" && mode !== "custom") return null;
   if (raw.customModel !== undefined && typeof raw.customModel !== "string") return null;
   const customModel = typeof raw.customModel === "string" ? raw.customModel.trim() : "";
-  return { mode: raw.mode, customModel };
+  return { mode, customModel };
 }
 
 /** Read the default configuration from plugin options. */

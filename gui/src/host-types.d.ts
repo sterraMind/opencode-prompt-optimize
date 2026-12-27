@@ -107,6 +107,20 @@ declare module "@opencode/plugin" {
     [key: string]: unknown;
   }
 
+  /** Session as returned by Sessions.Routed() (contract 1.22). */
+  export interface RoutedSession {
+    id: string;
+    [key: string]: unknown;
+  }
+
+  /** Host "Sessions" service surface used by plugins. */
+  export interface SessionsService {
+    /** The session currently routed in the window, or null. */
+    Routed(): RoutedSession | null;
+    /** Fires when the routed session changes. */
+    RoutedChanged?: Signal<[unknown]>;
+  }
+
   /** Spec passed to ctx.AddSettingsPage. */
   export interface SettingsPageSpec {
     id: string;
@@ -142,12 +156,21 @@ declare module "@opencode/plugin" {
     AddSettingsPage(spec: SettingsPageSpec): Contribution | void;
     /** Create a plugin-fired signal (its Version() can drive a View.Memo). */
     CreateSignal<TArgs extends unknown[] = []>(): ScriptSignal<TArgs>;
+    /** Create a text editor for a settings field; matched by creation order. */
+    CreateEditor(initial?: string): Editor;
     /** Resolve a host service by name, e.g. "Composer", "Models", "Server". */
     GetService<T = unknown>(name: string): T | undefined;
     /** Plugin options from the manifest / host configuration. */
     readonly options: Record<string, unknown>;
     /** Contract version of the running host. */
     readonly contract: string;
+  }
+
+  /** Text editor bound to a `ui.field` (contract 1.22). */
+  export interface Editor {
+    Text(): string;
+    SetText(text: string): void;
+    Changed: Signal<[string]>;
   }
 
   export interface PluginDefinition {
@@ -173,6 +196,13 @@ declare module "@opencode/ui" {
     label: string;
   }
 
+  /** Event payload of a `ui.slider` onChange. */
+  export interface UiSliderEvent extends UiEvent {
+    numberValue?: number;
+    /** True when the user released the slider (not during a drag). */
+    committed?: boolean;
+  }
+
   export function settingsList(
     props: { title?: string; catalog?: boolean; [key: string]: unknown },
     rows: UiNode[],
@@ -194,6 +224,23 @@ declare module "@opencode/ui" {
     options: UiSelectOption[];
     disabled?: boolean;
     onChange?: UiHandler;
+    [key: string]: unknown;
+  }): UiNode;
+  export function slider(props: {
+    value: number;
+    min?: number;
+    max?: number;
+    step?: number;
+    label?: string;
+    showValue?: boolean;
+    disabled?: boolean;
+    size?: unknown;
+    onChange?: (event: UiSliderEvent) => void | Promise<void>;
+    [key: string]: unknown;
+  }): UiNode;
+  export function field(props: {
+    editor: import("@opencode/plugin").Editor;
+    placeholder?: string;
     [key: string]: unknown;
   }): UiNode;
   export function text(

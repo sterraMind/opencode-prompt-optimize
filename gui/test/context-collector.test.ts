@@ -1,7 +1,7 @@
 import { describe, it } from "node:test";
 import { strict as assert } from "node:assert";
 import { isExcluded, collectContext, formatContext, type WorkspaceFs } from "../src/context-collector.ts";
-import { EXCLUDED_PATTERNS, DEFAULT_CONTEXT_CONFIG } from "../src/types.ts";
+import { DEFAULT_CONTEXT_CONFIG } from "../src/types.ts";
 
 describe("context-collector", () => {
   describe("isExcluded", () => {
@@ -50,16 +50,20 @@ describe("context-collector", () => {
       assert.ok(!isExcluded("tsconfig.json"));
       assert.ok(!isExcluded(".gitignore"));
     });
-  });
 
-  describe("EXCLUDED_PATTERNS", () => {
-    it("contains expected patterns", () => {
-      assert.ok(EXCLUDED_PATTERNS.length >= 5);
-      // Should match .env, .git, key, secret, credential, password, token, auth
-      const patternSources = EXCLUDED_PATTERNS.map((p) => p.source);
-      assert.ok(patternSources.some((s) => s.includes("env")));
-      assert.ok(patternSources.some((s) => s.includes("key")));
-      assert.ok(patternSources.some((s) => s.includes("secret")));
+    it("matches keywords case-insensitively as substrings", () => {
+      assert.ok(isExcluded("My-SECRET-notes.md", ["secret"]));
+      assert.ok(isExcluded("notes/PRIVATE.md", ["private"]));
+      assert.ok(!isExcluded("notes/public.md", ["private"]));
+    });
+
+    it("excludes nothing when the keyword list is empty", () => {
+      assert.ok(!isExcluded("secret.key", []));
+      assert.ok(!isExcluded(".env", []));
+    });
+
+    it("ignores empty keywords", () => {
+      assert.ok(!isExcluded("readme.md", ["", "key"]));
     });
   });
 
@@ -125,6 +129,68 @@ describe("context-collector", () => {
       });
       const ctx = await collectContext("C:/project", [".env", "src/main.ts"], DEFAULT_CONTEXT_CONFIG, workspace);
       assert.equal(ctx.mentionedFiles[".env"], undefined);
+      assert.equal(ctx.mentionedFiles["src/main.ts"], "export const x = 1;");
+    });
+
+    it("reads markdown files from the configured doc directories sorted by name", async () => {
+      const workspace = makeWorkspace({
+        "C:/project/doc/b.md": "Doc B",
+        "C:/project/doc/a.md": "Doc A",
+        "C:/project/doc/notes.txt": "Not markdown",
+        "C:/project/doc/secret-plan.md": "Secret plan",
+        "C:/project/docs/guide.md": "Guide",
+      });
+      const ctx = await collectContext("C:/project", [], DEFAULT_CONTEXT_CONFIG, workspace);
+      assert.deepEqual(Object.keys(ctx.docFiles ?? {}), [
+        "doc/a.md",
+        "doc/b.md",
+        "docs/guide.md",
+      ]);
+      assert.equal(ctx.docFiles?.["doc/a.md"], "Doc A");
+      assert.equal(ctx.docFiles?.["docs/guide.md"], "Guide");
+      assert.equal(ctx.docFiles?.["doc/secret-plan.md"], undefined);
+
+      const formatted = formatContext(ctx);
+      assert.ok(formatted.includes("### doc/a.md\nDoc A"));
+      assert.ok(formatted.includes("### docs/guide.md\nGuide"));
+    });
+
+    it("skips doc directories that do not exist", async () => {
+      const workspace = makeWorkspace({ "C:/project/README.md": "Readme" });
+      const ctx = await collectContext("C:/project", [], DEFAULT_CONTEXT_CONFIG, workspace);
+      assert.deepEqual(ctx.docFiles ?? {}, {});
+      assert.equal(ctx.readmes["README.md"], "Readme");
+    });
+
+    it("honors the configured per-file byte limit", async () => {
+      const workspace = makeWorkspace({
+        "C:/project/src/big.ts": "x".repeat(100),
+        "C:/project/src/small.ts": "ok",
+      });
+      const config = { ...DEFAULT_CONTEXT_CONFIG, maxFileBytes: 50 };
+      const ctx = await collectContext(
+        "C:/project",
+        ["src/big.ts", "src/small.ts"],
+        config,
+        workspace,
+      );
+      assert.equal(ctx.mentionedFiles["src/big.ts"], undefined);
+      assert.equal(ctx.mentionedFiles["src/small.ts"], "ok");
+    });
+
+    it("uses the configured keyword list for exclusion", async () => {
+      const workspace = makeWorkspace({
+        "C:/project/src/private-notes.md": "private notes",
+        "C:/project/src/main.ts": "export const x = 1;",
+      });
+      const config = { ...DEFAULT_CONTEXT_CONFIG, excludedKeywords: ["private"] };
+      const ctx = await collectContext(
+        "C:/project",
+        ["src/private-notes.md", "src/main.ts"],
+        config,
+        workspace,
+      );
+      assert.equal(ctx.mentionedFiles["src/private-notes.md"], undefined);
       assert.equal(ctx.mentionedFiles["src/main.ts"], "export const x = 1;");
     });
 

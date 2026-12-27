@@ -39,6 +39,8 @@ export interface CompletionRequest {
   prompt: string;
   directory?: string;
   signal?: AbortSignal;
+  /** Per-request deadline in milliseconds; forwarded to the host channel. */
+  requestTimeoutMs?: number;
 }
 
 /** Swappable model-call channel (host server channel in production). */
@@ -244,7 +246,11 @@ export class ModelAdapter {
    */
   async optimize(
     prompt: string,
-    options: { signal?: AbortSignal; directory?: string } = {},
+    options: {
+      signal?: AbortSignal;
+      directory?: string;
+      requestTimeoutMs?: number;
+    } = {},
   ): Promise<OptimizationResult> {
     try {
       const models = await this.listModels();
@@ -276,7 +282,13 @@ export class ModelAdapter {
       }
 
       const text = await this.completion.complete(
-        { model, prompt, directory: options.directory, signal: options.signal },
+        {
+          model,
+          prompt,
+          directory: options.directory,
+          signal: options.signal,
+          requestTimeoutMs: options.requestTimeoutMs,
+        },
         options.signal,
       );
       if (typeof text !== "string" || text.trim() === "") {

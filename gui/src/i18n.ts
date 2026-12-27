@@ -38,6 +38,40 @@ export const MESSAGES_EN: Record<string, string> = {
     "Used only when the switch above is on. A missing model is reported as an error and never replaced by the composer model.",
   "settings.chooseModel": "Choose a model",
 
+  "settings.sectionProjectContext": "Project Context",
+  "settings.sectionSessionContext": "Session Context",
+  "settings.sectionRequest": "Request",
+
+  "settings.contextEnabled.title": "Include project context",
+  "settings.contextEnabled.description":
+    "Attach AGENTS.md, README files and documentation to the optimization request.",
+  "settings.contextMaxChars.title": "Maximum context characters",
+  "settings.contextMaxChars.description":
+    "Rough upper limit for the collected project context.",
+  "settings.contextMaxFileKb.title": "Maximum file size (KiB)",
+  "settings.contextMaxFileKb.description":
+    "Individual context files larger than this are skipped.",
+  "settings.contextIncludeMentions.title": "Include mentioned files",
+  "settings.contextIncludeMentions.description":
+    "Read files mentioned with @ in the draft.",
+  "settings.contextDocDirectories.title": "Documentation directories",
+  "settings.contextDocDirectories.description":
+    "Comma-separated directories whose Markdown files are collected.",
+  "settings.contextExcludedKeywords.title": "Excluded keywords",
+  "settings.contextExcludedKeywords.description":
+    "Comma-separated keywords; files whose paths contain them are skipped.",
+
+  "settings.sessionContextMessages.title": "Recent conversation messages",
+  "settings.sessionContextMessages.description":
+    "How many recent conversation messages to include. Set to 0 to disable.",
+  "settings.sessionContextMaxChars.title": "Conversation character limit",
+  "settings.sessionContextMaxChars.description":
+    "Rough upper limit for the collected conversation text.",
+
+  "settings.requestTimeoutSeconds.title": "Request timeout (seconds)",
+  "settings.requestTimeoutSeconds.description":
+    "How long to wait for the model before giving up.",
+
   "pill.idle": "Optimize Prompt",
   "pill.running": "Optimizing...",
   "pill.succeeded": "Optimized",
@@ -89,6 +123,31 @@ export const MESSAGES_ZH: Record<string, string> = {
   "settings.customModel.description":
     "只在上面开关打开时生效。模型不存在时会明确报错，不会自动换用输入框里的模型。",
   "settings.chooseModel": "选择模型",
+
+  "settings.sectionProjectContext": "项目上下文",
+  "settings.sectionSessionContext": "会话上下文",
+  "settings.sectionRequest": "请求",
+
+  "settings.contextEnabled.title": "附带项目上下文",
+  "settings.contextEnabled.description": "把 AGENTS.md、README 和文档附到优化请求里。",
+  "settings.contextMaxChars.title": "上下文最大字符数",
+  "settings.contextMaxChars.description": "收集的项目上下文的大致上限。",
+  "settings.contextMaxFileKb.title": "单文件上限（KiB）",
+  "settings.contextMaxFileKb.description": "超过这个大小的上下文文件会被跳过。",
+  "settings.contextIncludeMentions.title": "包含提及的文件",
+  "settings.contextIncludeMentions.description": "读取草稿里用 @ 提到的文件。",
+  "settings.contextDocDirectories.title": "文档目录",
+  "settings.contextDocDirectories.description": "用逗号分隔的目录，收集其中的 Markdown 文件。",
+  "settings.contextExcludedKeywords.title": "排除关键词",
+  "settings.contextExcludedKeywords.description": "用逗号分隔；路径包含任一关键词的文件会被跳过。",
+
+  "settings.sessionContextMessages.title": "最近对话条数",
+  "settings.sessionContextMessages.description": "附带最近多少条对话消息。设为 0 表示关闭。",
+  "settings.sessionContextMaxChars.title": "对话字符上限",
+  "settings.sessionContextMaxChars.description": "收集的对话文本的大致上限。",
+
+  "settings.requestTimeoutSeconds.title": "请求超时（秒）",
+  "settings.requestTimeoutSeconds.description": "等待模型响应的最长时间。",
 
   "pill.idle": "优化提示词",
   "pill.running": "正在优化……",

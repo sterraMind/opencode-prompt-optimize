@@ -60,7 +60,7 @@ node scripts/gen-locales.mjs   # 由 gui/src/i18n.ts 重新生成 gui/locales/*.
 }
 ```
 
-OpenCode 会自动拉取并加载全部入口：Desktop 第一次加载时会弹确认框，确认后在 Settings → Extensions → Plugins 里可以看到「OpenCode Prompt Optimizer」；Web 与 TUI 直接使用 `/optimize <草稿>`。想固定版本可以写成 `"@sterra-mind/opencode-prompt-optimizer@1.1.0"`。
+OpenCode 会自动拉取并加载全部入口：Desktop 第一次加载时会弹确认框，确认后在 Settings → Extensions → Plugins 里可以看到「OpenCode Prompt Optimizer」；Web 与 TUI 直接使用 `/optimize <草稿>`。想安装预发布版本用 `@sterra-mind/opencode-prompt-optimizer@rc`，想固定版本可以写成 `"@sterra-mind/opencode-prompt-optimizer@1.1.0"`。
 
 ### 从源码安装（开发调试）
 
@@ -80,6 +80,22 @@ pnpm build
 ```
 
 Desktop 2.6.5 及更早版本只扫描本地目录，需要额外执行 `node scripts/install-plugin.mjs`。完整步骤、手动安装位置与故障排查见 [doc/installation.md](doc/installation.md)。
+
+## 发布（维护者）
+
+发布由 GitHub Actions 的 `.github/workflows/publish.yml` 完成，本机不需要 `npm login`。推送 `v` 开头的标签后，工作流依次检查标签与版本号、运行类型检查、单元测试、构建，然后用 npm 的可信发布（Trusted Publishing，OIDC）发布到 npm，并创建 GitHub Release：
+
+- 正式版（版本号不含连字符）：发布到 npm 的 `latest` 标签，GitHub Release 为正式版
+- 预发布版（如 `1.2.0-rc.1`）：发布到 npm 的 `rc` 标签，GitHub Release 标记为 pre-release
+
+发版步骤：同时修改 `package.json` 与 `gui/plugin.toml` 的 `version` 并提交，然后打标签并推送：
+
+```bash
+git tag v1.2.0-rc.1
+git push origin v1.2.0-rc.1
+```
+
+可信发布关系在 npm 上按包配置一次：`npm trust github @sterra-mind/opencode-prompt-optimizer --file publish.yml --repo sterraMind/opencode-prompt-optimize --allow-publish`，配置后只有该仓库的 `publish.yml` 能发布这个包。
 
 ## 许可
 

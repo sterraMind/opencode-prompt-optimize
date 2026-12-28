@@ -1,7 +1,7 @@
 # 安装指南
 
-**版本**: 1.0.8  
-**最后更新**: 2026-12-27
+**版本**: 1.0.9  
+**最后更新**: 2026-12-28
 
 ## 概述
 
@@ -51,10 +51,10 @@ OpenCode 2.6.6 起，一条 `opencode.json` 的 `plugins` 登记同时覆盖服�
 }
 ```
 
-也可以直接运行 `opencode plugin add @sterra-mind/opencode-prompt-optimizer`。OpenCode 会从 npm 拉取 `@sterra-mind/opencode-prompt-optimizer`（当前 1.1.0），服务端与 Desktop 界面都由这一条加载，不需要单独的 Desktop 安装步骤，也不需要 `--plugin-dir`。
+也可以直接运行 `opencode plugin add @sterra-mind/opencode-prompt-optimizer`。OpenCode 会从 npm 拉取 `@sterra-mind/opencode-prompt-optimizer`（`latest` 标签当前为 1.1.0；预发布版在 `rc` 标签），服务端与 Desktop 界面都由这一条加载，不需要单独的 Desktop 安装步骤，也不需要 `--plugin-dir`。
 
 - 用 `opencode plugin list` 确认显示 `opencode-prompt-optimizer 1.1.0 @sterra-mind/opencode-prompt-optimizer`
-- 更新用 `opencode plugin update`；固定版本时写 `"@sterra-mind/opencode-prompt-optimizer@1.1.0"`
+- 更新用 `opencode plugin update`；安装预发布版本用 `opencode plugin add @sterra-mind/opencode-prompt-optimizer@rc`；固定版本时写 `"@sterra-mind/opencode-prompt-optimizer@1.1.0"`
 - Desktop 第一次加载会弹确认框；在 Settings → Extensions → Plugins 可以看到开关与 Reload 按钮
 
 ### 方式 B：本地源码目录（开发用）
@@ -231,3 +231,4 @@ capabilities = ["server-write"]
 | 1.0.6 | 2026-12-25 | 新增 npm 包 `@sterra-mind/opencode-prompt-optimizer` 安装方式（一次装齐三端）与 `./gui-experimental` 导出说明 |
 | 1.0.7 | 2026-12-27 | 安装方式按 2.6.7 行为重写：npm 包名登记为推荐方式（服务端与 Desktop 界面同一条生效），源码目录为开发方式，`scripts/install-plugin.mjs` 改为 Desktop 2.6.5 旧版兼容 |
 | 1.0.8 | 2026-12-28 | 「配置」一节改为指向 `gui/src/settings-schema.ts` 的 11 个设置与 `opencode.json` 插件选项示例，不再要求编辑 `DEFAULT_CONTEXT_CONFIG` |
+| 1.0.9 | 2026-12-28 | 补充 `rc` 标签预发布版本的安装命令，说明 npm 的 `latest` 与 `rc` 两个标签 |

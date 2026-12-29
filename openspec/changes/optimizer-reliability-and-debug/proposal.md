@@ -17,7 +17,8 @@
 - 新增分级调试日志：内部日志模块按 `off/error/warn/info/debug` 级别输出结构化事件，默认 `warn`，事件只含元数据（事件名、会话 id、文件数、字节数、耗时、错误信息），不含用户草稿、项目上下文、提示词正文或模型返回正文。
 - 全量内容日志改为显式opt-in：新增 `logFullContent` 设置，默认关闭；只有用户主动打开后才记录草稿、收集到的上下文、组装出的提示词和模型请求/响应正文。打开时给出明确警告（toast＋日志各一条），提示日志将包含敏感内容、仅用于临时排查；即使打开，仍对疑似密钥/令牌做掩码。
 - 把静默失败变成可见：上下文收集、会话读取、模型请求的失败按级别记日志，但都不中断优化（允许部分上下文），与现有"失败不破坏优化"的行为一致。
-- 重新设计切会话行为：进行中的优化切到别的会话时不再中止，而是在后台继续，结果绑定到发起优化时的那个会话；只有用户回到原会话才提供该结果（恢复写回或提示可应用），绝不把结果写进用户当前所在的其他会话的输入框。
+- 重新设计切会话行为：进行中的优化切到别的会话时不再中止，而是在后台继续，结果绑定到发起优化时的那个会话；只有用户回到原会话才提供该结果，应用方式由新设置 `resultApplyMode` 选择（手动确认／自动填回），绝不把结果写进用户当前所在的其他会话的输入框。
+- 新增"结果应用方式"设置 `resultApplyMode`（默认 `manual`）：手动确认模式下回到原会话时提示并由用户点"应用"；自动模式下草稿未改动就直接把结果填回输入框，草稿在离开期间被改过则转为确认。
 - 文档：更新 `doc/hardcoded-config-audit.md` 到 v2，`doc/configuration.md` 增加两个新设置，`README.md` 与版本历史同步。
 
 ## Capabilities
@@ -35,6 +36,6 @@
 - 代码：新增 `gui/src/debug-log.ts`；改动 `gui/src/settings-schema.ts`、`gui/src/i18n.ts`（＋`gui/locales/*.json`）、`gui/init.ts`、`gui/src/gui-controller.ts`、`gui/src/context-collector.ts`、`gui/src/session-context.ts`、`gui/src/model-adapter.ts`、`gui/src/host-completion.ts`、`gui/src/types.ts`。
 - 测试：新增 `gui/test/debug-log.test.ts`；扩展 `gui-controller`、`context-collector`、`session-context`、`model-adapter`、`settings-schema`、`init-wiring` 的现有测试。
 - 文档：`doc/hardcoded-config-audit.md`、`doc/configuration.md`、`doc/installation.md`、`README.md`（均加版本历史行）。
-- 存储：Desktop Store 的 `modelConfig` 里新增 `logLevel`、`logFullContent` 两个字段，旧存储缺省按默认值解析，不影响已有用户。
+- 存储：Desktop Store 的 `modelConfig` 里新增 `logLevel`、`logFullContent`、`resultApplyMode` 三个字段，旧存储缺省按默认值解析，不影响已有用户。
 - 依赖：`settings-and-session-context` 变更（已实现、待发布与归档）。本变更只修改 `composer-prompt-optimization` 的「Non-blocking operation state」需求，与该变更修改的「Authorized project context」需求不冲突。
 - 不在本轮范围：查看优化过程与自定义提示词两个低优先级需求，单独走 `optimizer-inspection-and-custom-prompt` 变更，先出需求规格、待本轮落地后再排实现。

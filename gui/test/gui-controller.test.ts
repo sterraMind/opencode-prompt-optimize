@@ -190,3 +190,275 @@ describe("GuiController failure handling", () => {
     assert.equal(h.composer.text, "draft");
   });
 });
+
+// ---------------------------------------------------------------------------
+// Session switching (Option B): a run keeps going when the user leaves, its
+// result is bound to the originating session, and nothing is ever written
+// into another session's composer.
+// ---------------------------------------------------------------------------
+
+interface SessionHarness extends Harness {
+  switchTo(sessionId: string): void;
+  notifications: string[];
+  changes: number;
+}
+
+function sessionHarness(
+  initialText = "draft in A",
+  opts: { failRun?: Error; applyMode?: "manual" | "auto" } = {},
+): SessionHarness {
+  let current: string | null = "A";
+  const composer = { text: initialText };
+  const runs: RunRecord[] = [];
+  const notifications: string[] = [];
+  let changes = 0;
+  let controller: GuiController;
+  controller = new GuiController({
+    getComposerText: () => composer.text,
+    setComposerText: (text) => {
+      composer.text = text;
+      controller.onComposerTextChanged();
+    },
+    runOptimization: (draft, signal) =>
+      opts.failRun !== undefined
+        ? Promise.reject(opts.failRun)
+        : new Promise<RunOutcome>((resolve) => {
+            runs.push({ draft, signal, resolve });
+          }),
+    getSessionId: () => current,
+    getResultApplyMode: () => opts.applyMode ?? "manual",
+    onPendingResult: (sessionId) => void notifications.push(sessionId),
+    onStateChange: () => void (changes += 1),
+  });
+  return {
+    controller,
+    composer,
+    runs,
+    notifications,
+    changes,
+    switchTo(sessionId) {
+      current = sessionId;
+      // Each session has its own draft; simulate the host swapping it.
+      composer.text = `draft in ${sessionId}`;
+      controller.onSessionChanged();
+    },
+  };
+}
+
+describe("GuiController session switching", () => {
+  test("leaving the session keeps the request running and does not abort", async () => {
+    const h = sessionHarness();
+    h.controller.start();
+    const signal = h.runs[0].signal;
+    h.switchTo("B");
+
+    assert.equal(signal.aborted, false, "the request must keep running");
+    assert.equal(h.controller.getStatus(), "idle", "the other session shows idle");
+    assert.equal(h.composer.text, "draft in B");
+  });
+
+  test("a late result is parked for the originating session, never written elsewhere", async () => {
+    const h = sessionHarness();
+    h.controller.start();
+    h.switchTo("B");
+    h.runs[0].resolve({ ok: true, text: "optimized in A" });
+    await tick();
+
+    assert.equal(h.composer.text, "draft in B", "session B's draft is untouched");
+    assert.equal(h.controller.getStatus(), "idle");
+    assert.equal(h.controller.hasPendingResult(), false, "B has no pending result");
+    assert.equal(h.controller.canUndo(), false);
+    assert.deepEqual(h.notifications, ["A"]);
+  });
+
+  test("returning to the originating session exposes the parked result (manual)", async () => {
+    const h = sessionHarness();
+    h.controller.start();
+    h.switchTo("B");
+    h.runs[0].resolve({ ok: true, text: "optimized in A" });
+    await tick();
+    h.switchTo("A");
+
+    assert.equal(h.controller.hasPendingResult(), true);
+    assert.equal(h.composer.text, "draft in A", "manual mode waits for the user");
+
+    assert.equal(h.controller.applyPendingResult(), true);
+    assert.equal(h.composer.text, "optimized in A");
+    assert.equal(h.controller.getStatus(), "succeeded");
+    assert.equal(h.controller.hasPendingResult(), false);
+    assert.equal(h.controller.applyPendingResult(), false, "nothing left to apply");
+    assert.equal(h.controller.canUndo(), true);
+    assert.equal(h.controller.undo(), "draft in A");
+  });
+
+  test("auto mode applies when the draft is unchanged", async () => {
+    const h = sessionHarness("draft in A", { applyMode: "auto" });
+    h.controller.start();
+    h.switchTo("B");
+    h.runs[0].resolve({ ok: true, text: "optimized in A" });
+    await tick();
+    h.switchTo("A");
+
+    assert.equal(h.composer.text, "optimized in A");
+    assert.equal(h.controller.getStatus(), "succeeded");
+    assert.equal(h.controller.hasPendingResult(), false);
+    assert.equal(h.controller.canUndo(), true);
+  });
+
+  test("auto mode asks first when the draft changed while away", async () => {
+    // The run starts from one draft; by the time the user is back, session A
+    // holds a different text (switchTo swaps in each session's own draft).
+    const h = sessionHarness("the draft the run started from", { applyMode: "auto" });
+    h.controller.start();
+    h.switchTo("B");
+    h.runs[0].resolve({ ok: true, text: "optimized in A" });
+    await tick();
+    h.switchTo("A");
+
+    assert.equal(h.composer.text, "draft in A", "changed draft is kept");
+    assert.equal(h.controller.hasPendingResult(), true, "the result stays parked");
+    // Notified once when parked (the pill refreshes) and once on return (the
+    // host decides whether to toast: only the second one is in-session).
+    assert.deepEqual(h.notifications, ["A", "A"]);
+    assert.equal(h.controller.applyPendingResult(), true);
+    assert.equal(h.composer.text, "optimized in A");
+  });
+
+  test("a failed background run parks nothing and leaves no error in the other session", async () => {
+    const h = sessionHarness("draft in A");
+    h.controller.start();
+    h.switchTo("B");
+    h.runs[0].resolve({ ok: false, error: "Model call failed: boom" });
+    await tick();
+
+    assert.equal(h.controller.getStatus(), "idle");
+    assert.equal(h.controller.getLastError(), null);
+    assert.equal(h.controller.hasPendingResult(), false);
+    h.switchTo("A");
+    assert.equal(h.controller.hasPendingResult(), false);
+    assert.deepEqual(h.notifications, []);
+  });
+
+  test("returning while still in flight restores the running pill", async () => {
+    const h = sessionHarness();
+    h.controller.start();
+    h.switchTo("B");
+    assert.equal(h.controller.getStatus(), "idle");
+    h.switchTo("A");
+    assert.equal(h.controller.getStatus(), "running");
+    assert.equal(h.runs.length, 1, "no second request was issued");
+    assert.equal(h.controller.start(), false, "still running: no duplicate start");
+  });
+
+  test("undo stacks are kept per session", async () => {
+    const h = sessionHarness();
+    h.controller.start();
+    h.runs[0].resolve({ ok: true, text: "optimized in A" });
+    await tick();
+    assert.equal(h.controller.canUndo(), true);
+
+    h.switchTo("B");
+    assert.equal(h.controller.canUndo(), false, "B cannot undo A's write");
+    h.switchTo("A");
+    assert.equal(h.controller.canUndo(), true, "A's undo snapshot is restored");
+    assert.equal(h.controller.undo(), "draft in A");
+  });
+
+  test("undo after applying a cross-session result restores the original draft", async () => {
+    const h = sessionHarness("the original draft");
+    h.controller.start();
+    h.switchTo("B");
+    h.runs[0].resolve({ ok: true, text: "optimized for A" });
+    await tick();
+    h.switchTo("A");
+
+    assert.equal(h.controller.applyPendingResult(), true);
+    assert.equal(h.composer.text, "optimized for A");
+    assert.equal(h.controller.undo(), "the original draft");
+    assert.equal(h.composer.text, "the original draft");
+  });
+
+  test("a second run in another session does not steal the first run's home", async () => {
+    const h = sessionHarness();
+    h.controller.start(); // A, in flight
+    h.switchTo("B");
+    h.controller.start(); // B, in flight
+    assert.equal(h.runs.length, 2);
+
+    // The A result arrives while the user is in B: parked for A.
+    h.runs[0].resolve({ ok: true, text: "optimized in A" });
+    await tick();
+    assert.equal(h.composer.text, "draft in B");
+    assert.equal(h.controller.getStatus(), "running", "B's own run is still shown");
+
+    // The B result writes into B as usual.
+    h.runs[1].resolve({ ok: true, text: "optimized in B" });
+    await tick();
+    assert.equal(h.composer.text, "optimized in B");
+
+    h.switchTo("A");
+    assert.equal(h.controller.hasPendingResult(), true);
+    assert.equal(h.controller.applyPendingResult(), true);
+    assert.equal(h.composer.text, "optimized in A");
+  });
+
+  test("explicit cancel still works after returning to the originating session", async () => {
+    const h = sessionHarness();
+    h.controller.start();
+    h.switchTo("B");
+    h.switchTo("A");
+    assert.equal(h.controller.getStatus(), "running");
+    h.controller.cancel();
+    assert.equal(h.runs[0].signal.aborted, true);
+    assert.equal(h.controller.getStatus(), "cancelled");
+  });
+
+  test("parked results are capped at five sessions (oldest evicted)", async () => {
+    const h = sessionHarness();
+    for (const id of ["A", "B", "C", "D", "E", "F"]) {
+      h.switchTo(id);
+      h.controller.start();
+      const run = h.runs[h.runs.length - 1];
+      h.switchTo("Z");
+      run.resolve({ ok: true, text: `optimized in ${id}` });
+      await tick();
+    }
+    h.switchTo("A");
+    assert.equal(h.controller.hasPendingResult(), false, "A was evicted first");
+    for (const id of ["B", "C", "D", "E", "F"]) {
+      h.switchTo(id);
+      assert.equal(h.controller.hasPendingResult(), true, `${id} must still be parked`);
+    }
+  });
+
+  test("a run started with no session information behaves as before", async () => {
+    const composer = { text: "draft" };
+    let resolve: ((outcome: RunOutcome) => void) | undefined;
+    let current: string | null = null;
+    const controller = new GuiController({
+      getComposerText: () => composer.text,
+      setComposerText: (text) => void (composer.text = text),
+      runOptimization: () => new Promise<RunOutcome>((r) => void (resolve = r)),
+      getSessionId: () => current,
+    });
+    controller.start();
+    current = "somewhere"; // Unknown at start: no binding to honour.
+    controller.onSessionChanged();
+    resolve?.({ ok: true, text: "optimized" });
+    await tick();
+    assert.equal(composer.text, "optimized");
+    assert.equal(controller.hasPendingResult(), false);
+  });
+});
+
+describe("GuiController background run and submit", () => {
+  test("submitting in another session does not cancel the background run", () => {
+    const h = sessionHarness();
+    h.controller.start();
+    h.switchTo("B");
+    h.controller.onSubmitted();
+
+    assert.equal(h.runs[0].signal.aborted, false);
+    assert.equal(h.controller.getStatus(), "idle");
+  });
+});

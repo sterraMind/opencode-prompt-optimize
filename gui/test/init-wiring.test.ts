@@ -226,7 +226,7 @@ describe("built gui/init.js (schema-driven settings and session context)", () =>
   });
 
   it("reads the routed session context and forwards the configured timeout", () => {
-    assert.match(bundle, /collectSessionContext\(server, sessionId, settings\)/);
+    assert.match(bundle, /collectSessionContext\(server, sessionId, settings, logger\)/);
     assert.match(bundle, /sessions\?\.Routed\(\)/);
     assert.match(bundle, /requestTimeoutMs: settings\.requestTimeoutSeconds \* 1e3/);
   });
@@ -234,5 +234,99 @@ describe("built gui/init.js (schema-driven settings and session context)", () =>
   it("applies stored settings changes through resolveSettings", () => {
     assert.match(bundle, /attachSignal\(settingsStore\?\.Changed,/);
     assert.match(bundle, /applySettings\(resolveSettings\(ctx\.options, stored\)\)/);
+  });
+});
+
+describe("init.ts reliability wiring (optimizer-reliability-and-debug)", () => {
+  const initSource = readFileSync(
+    fileURLToPath(new URL("../init.ts", import.meta.url)),
+    "utf8",
+  );
+
+  it("builds the logger from settings and recreates it when they change", () => {
+    assert.match(initSource, /createLogger\(\{\s*level: settings\.logLevel,\s*fullContent: settings\.logFullContent/);
+    assert.match(initSource, /adapter\.setLogger\(logger\)/);
+  });
+
+  it("renders choice settings as a select and adds the advanced group", () => {
+    assert.match(initSource, /case "choice":/);
+    assert.match(initSource, /ui\.select\(/);
+    assert.match(initSource, /advanced: "settings\.sectionAdvanced"/);
+  });
+
+  it("warns the first time full-content logging is switched on", () => {
+    assert.match(
+      initSource,
+      /if \(!wasFullContent && settings\.logFullContent\) \{[\s\S]{0,200}toastInfo\(\s*t\("toast\.logFullContentTitle"/,
+    );
+  });
+
+  it("passes the logger into context collection and the model adapter", () => {
+    assert.match(
+      initSource,
+      /collectContext\(dir, mentions, contextConfigFrom\(settings\), workspace, logger\)/,
+    );
+    assert.match(initSource, /collectSessionContext\(server, sessionId, settings, logger\)/);
+    assert.match(initSource, /log: logger,/);
+  });
+
+  it("binds results to the routed session and keeps runs alive across switches", () => {
+    assert.match(initSource, /getSessionId: \(\) => safe\(\(\) => sessions\?\.Routed\(\)\?\.id\) \?\? null/);
+    assert.match(initSource, /getResultApplyMode: \(\) => settings\.resultApplyMode/);
+    assert.match(initSource, /onPendingResult: \(sessionId\) =>/);
+    assert.match(
+      initSource,
+      /attachSignal\(sessions\?\.RoutedChanged, \(\) => controller\.onSessionChanged\(\)\)/,
+    );
+    assert.match(initSource, /controller\.applyPendingResult\(\)/);
+  });
+
+  it("keeps the bundle free of node:fs and unexpected requires", () => {
+    const bundle = readFileSync(fileURLToPath(new URL("../init.js", import.meta.url)), "utf8");
+    assert.ok(!bundle.includes("node:fs"));
+    assert.ok(!/require\(["']fs["']\)/.test(bundle));
+  });
+});
+
+describe("built gui/init.js (debug logging and background results)", () => {
+  const bundle = readFileSync(
+    fileURLToPath(new URL("../init.js", import.meta.url)),
+    "utf8",
+  );
+
+  it("creates the leveled logger from settings and refreshes it on change", () => {
+    assert.match(bundle, /createLogger\(\{/);
+    assert.match(bundle, /level: settings\.logLevel/);
+    assert.match(bundle, /fullContent: settings\.logFullContent/);
+    // Recreated inside applySettings as well (at least two call sites).
+    assert.ok((bundle.match(/createLogger\(\{/g) ?? []).length >= 2);
+    assert.match(bundle, /adapter\.setLogger\(logger\)/);
+  });
+
+  it("passes the logger to context collection so silent failures are recorded", () => {
+    assert.match(
+      bundle,
+      /collectContext\(dir, mentions, contextConfigFrom\(settings\), workspace, logger\)/,
+    );
+    assert.match(bundle, /logger\.debug\("optimization\.started"/);
+  });
+
+  it("renders the choice control for the log-level and apply-mode settings", () => {
+    assert.match(bundle, /case "choice":/);
+    assert.match(bundle, /ui\.select\(/);
+    assert.match(bundle, /settings\.sectionAdvanced/);
+  });
+
+  it("warns once when full-content logging is switched on", () => {
+    assert.match(bundle, /toast\.logFullContentTitle/);
+  });
+
+  it("binds the controller to the routed session and the apply mode", () => {
+    assert.match(bundle, /getSessionId: \(\) => safe\(\(\) => sessions\?\.Routed\(\)\?\.id\) \?\? null/);
+    assert.match(bundle, /getResultApplyMode: \(\) => settings\.resultApplyMode/);
+    assert.match(bundle, /onPendingResult:/);
+    assert.match(bundle, /controller\.hasPendingResult\(\)/);
+    assert.match(bundle, /controller\.applyPendingResult\(\)/);
+    assert.match(bundle, /attachSignal\(sessions\?\.RoutedChanged, \(\) => controller\.onSessionChanged\(\)\)/);
   });
 });

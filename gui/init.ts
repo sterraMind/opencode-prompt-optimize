@@ -27,6 +27,7 @@ import type {
 import * as ui from "@opencode/ui";
 import type { UiNode } from "@opencode/ui";
 import { ModelAdapter } from "./src/model-adapter.ts";
+import { createLogger, type OptimizerLogger } from "./src/debug-log.ts";
 import {
   completeViaHostServer,
   type ServerService,
@@ -99,7 +100,7 @@ function safe<T>(fn: () => T): T | undefined {
 }
 
 /** Settings page group order. */
-const GROUP_ORDER: SettingGroup[] = ["model", "projectContext", "sessionContext", "request"];
+const GROUP_ORDER: SettingGroup[] = ["model", "projectContext", "sessionContext", "request", "advanced"];
 
 /** Read a setting value by schema key (typed loosely on purpose). */
 function currentListValue(settings: PluginSettings, key: string): unknown {
@@ -132,6 +133,21 @@ export default plugin.defineWindow((ctx) => {
   const toast = ctx.GetService<ToastService>("Toast");
   const toastError = (title: string, description?: string): void => {
     try {
+      toast?.Error(title, description);
+    } catch {
+      // Never break the optimization flow because a toast failed.
+    }
+  };
+  /** Informational toast; falls back to Error on hosts without Show. */
+  const toastInfo = (title: string, description?: string): void => {
+    try {
+      if (typeof (toast as { Show?: unknown })?.Show === "function") {
+        (toast as { Show(spec: { title: string; description?: string }): void }).Show({
+          title,
+          description,
+        });
+        return;
+      }
       toast?.Error(title, description);
     } catch {
       // Never break the optimization flow because a toast failed.
@@ -178,12 +194,25 @@ export default plugin.defineWindow((ctx) => {
   /** Settings in effect (stored value wins over plugin options). */
   let settings: PluginSettings = resolveSettings(ctx.options, safe(() => settingsStore?.Get()));
 
+  /**
+   * Leveled debug logger. Recreated whenever the settings change so the
+   * configured level, full-content flag and masking keywords always match.
+   * Events carry metadata only unless `logFullContent` is on and the level
+   * is `debug`; the sink is the webview console, nothing is written to disk.
+   */
+  let logger: OptimizerLogger = createLogger({
+    level: settings.logLevel,
+    fullContent: settings.logFullContent,
+    keywords: settings.contextExcludedKeywords,
+  });
+
   let pill: Contribution | undefined;
 
   const adapter = new ModelAdapter({
     catalog: {
       List: () => (models === undefined ? [] : safe(() => models.List()) ?? []),
     },
+    log: logger,
     completion: {
       complete: (request) =>
         completeViaHostServer(
@@ -201,7 +230,19 @@ export default plugin.defineWindow((ctx) => {
 
   /** Push the model part of the settings into the adapter. */
   const applySettings = (next: PluginSettings): void => {
+    const wasFullContent = settings.logFullContent;
     settings = next;
+    logger = createLogger({
+      level: settings.logLevel,
+      fullContent: settings.logFullContent,
+      keywords: settings.contextExcludedKeywords,
+    });
+    adapter.setLogger(logger);
+    // Warn (toast + log) the first time full-content logging is enabled.
+    if (!wasFullContent && settings.logFullContent) {
+      logger.warn("settings.fullContentEnabled", { level: settings.logLevel });
+      toastInfo(t("toast.logFullContentTitle"), t("toast.logFullContentDescription"));
+    }
     adapter.setConfig({ mode: next.modelMode, customModel: next.customModel });
     refresh.Fire();
     pill?.Refresh();
@@ -230,30 +271,59 @@ export default plugin.defineWindow((ctx) => {
         console.error("[prompt-optimizer] failed to write composer text", err);
       }
     },
+    getSessionId: () => safe(() => sessions?.Routed()?.id) ?? null,
+    getResultApplyMode: () => settings.resultApplyMode,
+    onPendingResult: (sessionId) => {
+      // A result is ready for (or was parked against) a session. Refresh
+      // the pill so an "apply" action can appear, and toast when the user
+      // is already sitting in that session.
+      pill?.Refresh();
+      if (controller.hasPendingResult() && safe(() => sessions?.Routed()?.id) === sessionId) {
+        toastInfo(t("toast.resultReadyTitle"), t("toast.resultReadyDescription"));
+      }
+    },
     runOptimization: async (draft, signal) => {
       // Refresh the composer model on every run. In custom mode the adapter
       // ignores it and uses the configured custom model instead.
       adapter.setComposerModel(safe(() => composer.Model()) ?? null);
 
+      const startedAt = Date.now();
+      logger.debug("optimization.started", {
+        sessionId: safe(() => sessions?.Routed()?.id) ?? null,
+        draftChars: draft.length,
+      });
+
       const mentions = extractMentions(draft);
       const dir = directory();
       const context =
         dir !== undefined
-          ? await collectContext(dir, mentions, contextConfigFrom(settings), workspace)
+          ? await collectContext(dir, mentions, contextConfigFrom(settings), workspace, logger)
           : undefined;
       const contextBlock = context !== undefined ? formatContext(context) : "";
 
       // Recent conversation from the routed session; empty when disabled,
       // when no session is routed, or when the request fails.
       const sessionId = safe(() => sessions?.Routed()?.id) ?? null;
-      const sessionBlock = await collectSessionContext(server, sessionId, settings);
+      const sessionBlock = await collectSessionContext(server, sessionId, settings, logger);
 
       const request = buildOptimizationRequest(draft, contextBlock, sessionBlock);
+      logger.debug("prompt.assembled", {
+        contextChars: contextBlock.length,
+        sessionChars: sessionBlock.length,
+      });
       const result = await adapter.optimize(request, {
         signal,
         directory: dir,
         requestTimeoutMs: settings.requestTimeoutSeconds * 1000,
       });
+      logger[result.ok ? "info" : "error"](
+        result.ok ? "optimization.succeeded" : "optimization.failed",
+        {
+          durationMs: Date.now() - startedAt,
+          code: result.code,
+          resultChars: result.text?.length ?? 0,
+        },
+      );
       if (!result.ok && controller.getStatus() !== "cancelled") {
         toastError(t("toast.failedTitle"), localizeError(result));
       }
@@ -280,8 +350,9 @@ export default plugin.defineWindow((ctx) => {
   attachSignal(composer.TextChanged, () => controller.onComposerTextChanged());
   attachSignal(composer.Submitted, () => controller.onSubmitted());
 
-  // Switching sessions cancels an in-flight run and clears undo history so
-  // nothing from the previous session leaks into the new composer.
+  // Switching sessions no longer cancels an in-flight run: it keeps running
+  // in the background and its result is bound to the session that started
+  // it (see GuiController.onSessionChanged).
   attachSignal(sessions?.RoutedChanged, () => controller.onSessionChanged());
 
   // The model catalog or the stored settings changed (possibly from another
@@ -346,6 +417,7 @@ export default plugin.defineWindow((ctx) => {
     projectContext: "settings.sectionProjectContext",
     sessionContext: "settings.sectionSessionContext",
     request: "settings.sectionRequest",
+    advanced: "settings.sectionAdvanced",
   };
 
   const rowIdOf = (def: SettingDefinition): string =>
@@ -426,6 +498,25 @@ export default plugin.defineWindow((ctx) => {
         const editor = listEditors.get(def.key);
         if (editor === undefined) return ui.settingsRow(rowProps);
         return ui.settingsRow(rowProps, ui.field({ editor }));
+      }
+      case "choice": {
+        const value = currentListValue(current, def.key);
+        const options = (def.choices ?? []).map((choice) => ({
+          value: choice,
+          label: choice,
+        }));
+        return ui.settingsRow(
+          rowProps,
+          ui.select({
+            value: typeof value === "string" ? value : undefined,
+            options,
+            onChange: view.Handler((event) => {
+              if (typeof event.value === "string") {
+                saveSettings({ ...current, [def.key]: event.value });
+              }
+            }),
+          }),
+        );
       }
     }
   };
@@ -557,6 +648,16 @@ export default plugin.defineWindow((ctx) => {
           detail: t("row.cancel.detail"),
           run: () => {
             controller.cancel();
+          },
+        });
+      }
+      if (controller.hasPendingResult()) {
+        rows.push({
+          id: "apply-pending",
+          label: t("row.applyPending.label"),
+          detail: t("row.applyPending.detail"),
+          run: () => {
+            controller.applyPendingResult();
           },
         });
       }

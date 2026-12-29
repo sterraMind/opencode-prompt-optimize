@@ -144,6 +144,7 @@ var ModelAdapter = class {
   constructor(options) {
     __publicField(this, "catalog");
     __publicField(this, "completion");
+    __publicField(this, "log");
     /** Model currently selected in the composer. */
     __publicField(this, "composerModel", null);
     /** Selection mode; "composer" uses the composer model, "custom" uses customModel. */
@@ -152,6 +153,11 @@ var ModelAdapter = class {
     __publicField(this, "customModel", null);
     this.catalog = options.catalog;
     this.completion = options.completion;
+    this.log = options.log;
+  }
+  /** Replace the debug logger (settings can change at runtime). */
+  setLogger(log) {
+    this.log = log;
   }
   /**
    * Record the model currently selected in the composer
@@ -233,10 +239,78 @@ var ModelAdapter = class {
       return { ok: true, text };
     } catch (err) {
       const info = describeErrorInfo(err);
+      this.log?.error("model.requestFailed", {
+        code: info.code,
+        error: info.error,
+        timeout: isTimeoutError(err)
+      });
       return { ok: false, error: info.error, code: info.code, details: info.details };
     }
   }
 };
+
+// gui/src/debug-log.ts
+var LEVEL_RANK = {
+  off: 0,
+  error: 1,
+  warn: 2,
+  info: 3,
+  debug: 4
+};
+var DEFAULT_CAPACITY = 200;
+function escapeRegExp(text) {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+function maskSecrets(text, keywords) {
+  let out = text;
+  out = out.replace(
+    /(["']?[\w.-]*(?:api[_-]?key|apikey|secret|token|password|passwd|credential|auth)["']?\s*[:=]\s*)("[^"\n]*"|'[^'\n]*'|\S+)/gi,
+    "$1***"
+  );
+  out = out.replace(/\bBearer\s+[A-Za-z0-9._~+/=-]{8,}/gi, "Bearer ***");
+  for (const keyword of keywords) {
+    if (keyword === "") continue;
+    out = out.replace(new RegExp(`\\S*${escapeRegExp(keyword)}\\S*`, "gi"), "***");
+  }
+  return out;
+}
+function createLogger(options = {}) {
+  const level = options.level ?? "warn";
+  const fullContent = options.fullContent === true;
+  const keywords = options.keywords ?? [];
+  const capacity = Math.max(1, options.capacity ?? DEFAULT_CAPACITY);
+  const now = options.now ?? (() => Date.now());
+  const sink = options.sink ?? ((line) => {
+    console.log(`[prompt-optimizer] ${line}`);
+  });
+  const entries = [];
+  const emit = (entryLevel, event, meta, content) => {
+    if (LEVEL_RANK[entryLevel] > LEVEL_RANK[level]) return;
+    const body = fullContent && level === "debug" && typeof content === "string" ? maskSecrets(content, keywords) : void 0;
+    const entry = {
+      level: entryLevel,
+      time: now(),
+      event,
+      ...meta !== void 0 ? { meta } : {},
+      ...body !== void 0 ? { content: body } : {}
+    };
+    entries.push(entry);
+    if (entries.length > capacity) entries.splice(0, entries.length - capacity);
+    try {
+      const metaText = meta !== void 0 && Object.keys(meta).length > 0 ? ` ${JSON.stringify(meta)}` : "";
+      const bodyText = body !== void 0 ? ` | ${body}` : "";
+      sink(`${entryLevel} ${event}${metaText}${bodyText}`);
+    } catch {
+    }
+  };
+  return {
+    error: (event, meta, content) => emit("error", event, meta, content),
+    warn: (event, meta, content) => emit("warn", event, meta, content),
+    info: (event, meta, content) => emit("info", event, meta, content),
+    debug: (event, meta, content) => emit("debug", event, meta, content),
+    entries: () => [...entries]
+  };
+}
 
 // gui/src/host-completion.ts
 var HostCompletionTimeoutError = class extends Error {
@@ -428,6 +502,13 @@ var MESSAGES_EN = {
   "settings.sessionContextMaxChars.description": "Rough upper limit for the collected conversation text.",
   "settings.requestTimeoutSeconds.title": "Request timeout (seconds)",
   "settings.requestTimeoutSeconds.description": "How long to wait for the model before giving up.",
+  "settings.sectionAdvanced": "Advanced",
+  "settings.logLevel.title": "Log level",
+  "settings.logLevel.description": "How much diagnostic detail to record. Errors and warnings only by default; full content is never logged unless enabled below.",
+  "settings.logFullContent.title": "Log full content",
+  "settings.logFullContent.description": "Include drafts, collected context and model output in debug logs. Sensitive data is masked, but enable only temporarily for troubleshooting.",
+  "settings.resultApplyMode.title": "Apply background results",
+  "settings.resultApplyMode.description": "How a finished optimization is applied when you return to its session. Manual asks for confirmation; Auto fills the composer when the draft is unchanged.",
   "pill.idle": "Optimize Prompt",
   "pill.running": "Optimizing...",
   "pill.succeeded": "Optimized",
@@ -440,6 +521,8 @@ var MESSAGES_EN = {
   "row.cancel.detail": "Stop the running optimization",
   "row.undo.label": "Undo",
   "row.undo.detail": "Restore the original draft",
+  "row.applyPending.label": "Apply result",
+  "row.applyPending.detail": "Insert the optimized prompt from the last background run",
   "command.group": "Prompt Optimizer",
   "command.optimize.title": "Optimize Prompt",
   "command.optimize.description": "Rewrite the composer draft into a structured prompt",
@@ -450,6 +533,10 @@ var MESSAGES_EN = {
   "toast.failedTitle": "Optimization failed",
   "toast.emptyDraftTitle": "Nothing to optimize",
   "toast.emptyDraftDescription": "Type a draft prompt first.",
+  "toast.logFullContentTitle": "Full-content logging is on",
+  "toast.logFullContentDescription": "Debug logs now include drafts and model output (secrets masked). Turn it off when you are done troubleshooting.",
+  "toast.resultReadyTitle": "Optimization result ready",
+  "toast.resultReadyDescription": "Open the prompt optimizer pill to apply it.",
   "error.noModels": "No models available. Configure models in OpenCode settings.",
   "error.noSelection": "No model selected. Please choose a model first.",
   "error.modelUnavailable": "Model {{modelId}} ({{providerId}}) is no longer available.",
@@ -600,11 +687,17 @@ function shouldWriteBack(op, currentComposerText, latestOpId) {
 }
 
 // gui/src/gui-controller.ts
+var PENDING_LIMIT = 5;
 var GuiController = class {
   constructor(deps) {
     __publicField(this, "deps");
-    __publicField(this, "undoStack", new UndoStack());
     __publicField(this, "cancelledOpIds", /* @__PURE__ */ new Set());
+    /** Undo stacks keyed by session id (null = no session context). */
+    __publicField(this, "undoBySession", /* @__PURE__ */ new Map());
+    /** Parked results keyed by the session that started them. */
+    __publicField(this, "pending", /* @__PURE__ */ new Map());
+    /** Originating session per operation id, so a late result finds its home. */
+    __publicField(this, "opOrigins", /* @__PURE__ */ new Map());
     __publicField(this, "status", "idle");
     __publicField(this, "latestOpId", null);
     __publicField(this, "activeOp", null);
@@ -614,6 +707,10 @@ var GuiController = class {
     __publicField(this, "editedWhileRunning", false);
     /** Guard so our own SetText does not count as a user edit. */
     __publicField(this, "selfWriting", false);
+    /** Session the current/last operation was started from. */
+    __publicField(this, "originSessionId", null);
+    /** True while a running operation belongs to a session the user left. */
+    __publicField(this, "backgrounded", false);
     this.deps = deps;
   }
   getStatus() {
@@ -641,7 +738,43 @@ var GuiController = class {
     return this.lastError;
   }
   canUndo() {
-    return !this.undoStack.isEmpty();
+    return this.undoFor(this.currentSessionId()).size() > 0;
+  }
+  /** True when a parked result is waiting for the session the user is in. */
+  hasPendingResult() {
+    const current = this.currentSessionId();
+    return current !== null && this.pending.has(current);
+  }
+  /**
+   * Apply the parked result of the current session, if any. Returns false
+   * when there is nothing to apply.
+   */
+  applyPendingResult() {
+    const current = this.currentSessionId();
+    if (current === null) return false;
+    const pending = this.pending.get(current);
+    if (pending === void 0) return false;
+    this.pending.delete(current);
+    this.markSelfWrite(pending.text);
+    this.undoFor(current).push(pending.op);
+    this.status = "succeeded";
+    this.notify();
+    return true;
+  }
+  currentSessionId() {
+    try {
+      return this.deps.getSessionId?.() ?? null;
+    } catch {
+      return null;
+    }
+  }
+  undoFor(sessionId) {
+    let stack = this.undoBySession.get(sessionId);
+    if (stack === void 0) {
+      stack = new UndoStack();
+      this.undoBySession.set(sessionId, stack);
+    }
+    return stack;
   }
   notify() {
     try {
@@ -660,6 +793,9 @@ var GuiController = class {
     const op = createOperation(draft);
     this.latestOpId = op.id;
     this.activeOp = op;
+    this.originSessionId = this.currentSessionId();
+    this.opOrigins.set(op.id, this.originSessionId);
+    this.backgrounded = false;
     this.lastError = null;
     this.editedWhileRunning = false;
     this.status = "running";
@@ -672,11 +808,11 @@ var GuiController = class {
   /** Mark the running operation cancelled and stop its polling. */
   cancel() {
     if (this.status !== "running" || this.activeOp === null) return;
-    const opId = this.activeOp.id;
-    this.cancelledOpIds.add(opId);
+    this.cancelledOpIds.add(this.activeOp.id);
     const cancelled = transition(this.activeOp, "cancelled");
     if (cancelled !== null) this.activeOp = cancelled;
     this.status = "cancelled";
+    this.backgrounded = false;
     this.abort?.abort();
     this.notify();
   }
@@ -697,32 +833,72 @@ var GuiController = class {
       this.notify();
     }
   }
-  /** The prompt was submitted while running: treat it as a cancellation. */
+  /**
+   * The prompt was submitted while running. In the originating session the
+   * submission acts as a cancellation; a backgrounded operation of another
+   * session keeps running because its result belongs to that session.
+   */
   onSubmitted() {
-    if (this.status === "running") this.cancel();
+    if (this.status !== "running") return;
+    if (this.backgrounded) return;
+    this.cancel();
   }
   /**
-   * The active session changed (or the routed session became undefined).
-   * Cancels any in-flight run, drops its late result, clears undo history
-   * and returns to idle so nothing from the previous session leaks into
-   * the new one's composer.
+   * The routed session changed. An in-flight optimization is NOT cancelled:
+   * it keeps running and its result is bound to the session that started
+   * it. The visible pill state resets for the new session; a parked result
+   * waiting for the new session is applied automatically in "auto" mode
+   * (when the draft is unchanged) or surfaced for manual apply.
    */
   onSessionChanged() {
-    const running = this.activeOp;
-    if (running !== null) this.cancelledOpIds.add(running.id);
-    this.abort?.abort();
-    this.abort = null;
-    this.activeOp = null;
-    this.latestOpId = null;
-    this.undoStack.clear();
+    const current = this.currentSessionId();
+    if (this.status === "running" && this.activeOp !== null) {
+      this.backgrounded = true;
+      this.editedWhileRunning = false;
+      this.status = "idle";
+      this.lastError = null;
+      this.notify();
+      return;
+    }
+    if (this.backgrounded && this.activeOp !== null) {
+      if (current === this.opOrigins.get(this.activeOp.id)) {
+        this.backgrounded = false;
+        this.status = "running";
+        this.notify();
+        return;
+      }
+      this.status = "idle";
+      this.notify();
+      return;
+    }
+    if (current !== null && this.pending.has(current)) {
+      const pending = this.pending.get(current);
+      if (this.getApplyMode() === "auto" && pending !== void 0 && this.deps.getComposerText() === pending.op.originalText) {
+        this.applyPendingResult();
+        return;
+      }
+      this.status = "idle";
+      this.notify();
+      try {
+        this.deps.onPendingResult?.(current);
+      } catch {
+      }
+      return;
+    }
     this.status = "idle";
     this.lastError = null;
-    this.editedWhileRunning = false;
     this.notify();
+  }
+  getApplyMode() {
+    try {
+      return this.deps.getResultApplyMode?.() === "auto" ? "auto" : "manual";
+    } catch {
+      return "manual";
+    }
   }
   /** Restore the original draft text of the last successful optimization. */
   undo() {
-    const original = this.undoStack.pop();
+    const original = this.undoFor(this.currentSessionId()).pop();
     if (original === null) return null;
     this.markSelfWrite(original);
     if (this.status !== "running") this.status = "idle";
@@ -751,7 +927,28 @@ var GuiController = class {
     this.settle(op, outcome);
   }
   settle(op, outcome) {
-    if (this.cancelledOpIds.has(op.id)) return;
+    if (this.cancelledOpIds.has(op.id)) {
+      this.opOrigins.delete(op.id);
+      return;
+    }
+    const origin = this.opOrigins.get(op.id) ?? this.originSessionId;
+    this.opOrigins.delete(op.id);
+    const current = this.currentSessionId();
+    const belongsToOrigin = origin === null || current === null || current === origin;
+    if (!belongsToOrigin) {
+      if (outcome.ok && typeof outcome.text === "string") {
+        this.parkPending(origin, {
+          op,
+          text: outcome.text
+        });
+        try {
+          this.deps.onPendingResult?.(origin);
+        } catch {
+        }
+      }
+      if (this.activeOp?.id === op.id) this.activeOp = null;
+      return;
+    }
     if (this.latestOpId !== null && op.id !== this.latestOpId) return;
     if (!outcome.ok) {
       const failed = transition(op, "failed", outcome.error);
@@ -774,10 +971,19 @@ var GuiController = class {
       this.notify();
       return;
     }
-    this.undoStack.push(succeeded);
+    this.undoFor(origin).push(succeeded);
     this.markSelfWrite(outcome.text ?? "");
     this.status = "succeeded";
     this.notify();
+  }
+  parkPending(sessionId, pending) {
+    this.pending.delete(sessionId);
+    this.pending.set(sessionId, pending);
+    while (this.pending.size > PENDING_LIMIT) {
+      const oldest = this.pending.keys().next();
+      if (oldest.done === true) break;
+      this.pending.delete(oldest.value);
+    }
   }
 };
 
@@ -835,6 +1041,8 @@ function extractMentions(draft) {
 }
 
 // gui/src/settings-schema.ts
+var LOG_LEVELS = ["off", "error", "warn", "info", "debug"];
+var RESULT_APPLY_MODES = ["manual", "auto"];
 var SETTINGS_SCHEMA = [
   {
     key: "modelMode",
@@ -951,6 +1159,35 @@ var SETTINGS_SCHEMA = [
     optionKey: "requestTimeoutSeconds",
     titleKey: "settings.requestTimeoutSeconds.title",
     descriptionKey: "settings.requestTimeoutSeconds.description"
+  },
+  {
+    key: "logLevel",
+    group: "advanced",
+    label: "choice",
+    default: "warn",
+    choices: LOG_LEVELS,
+    optionKey: "logLevel",
+    titleKey: "settings.logLevel.title",
+    descriptionKey: "settings.logLevel.description"
+  },
+  {
+    key: "logFullContent",
+    group: "advanced",
+    label: "boolean",
+    default: false,
+    optionKey: "logFullContent",
+    titleKey: "settings.logFullContent.title",
+    descriptionKey: "settings.logFullContent.description"
+  },
+  {
+    key: "resultApplyMode",
+    group: "advanced",
+    label: "choice",
+    default: "manual",
+    choices: RESULT_APPLY_MODES,
+    optionKey: "resultApplyMode",
+    titleKey: "settings.resultApplyMode.title",
+    descriptionKey: "settings.resultApplyMode.description"
   }
 ];
 var DEFAULT_SETTINGS = buildDefaults();
@@ -999,6 +1236,10 @@ function coerceSetting(def, value) {
     case "string-list":
       if (typeof value === "string" || Array.isArray(value)) return parseStringList(value);
       return void 0;
+    case "choice": {
+      const choices = def.choices ?? [];
+      return typeof value === "string" && choices.includes(value) ? value : void 0;
+    }
   }
 }
 function readSource(source) {
@@ -1054,8 +1295,13 @@ function isExcluded(filename, keywords = DEFAULT_CONTEXT_CONFIG.excludedKeywords
     (keyword) => keyword !== "" && lower.includes(keyword.toLowerCase())
   );
 }
-async function collectContext(projectDir, mentionedFiles = [], config = DEFAULT_CONTEXT_CONFIG, workspace) {
+async function collectContext(projectDir, mentionedFiles = [], config = DEFAULT_CONTEXT_CONFIG, workspace, log) {
   if (!config.enabled || workspace === void 0) {
+    if (!config.enabled) {
+      log?.debug("context.disabled", { projectDir });
+    } else {
+      log?.warn("context.noWorkspace", { projectDir });
+    }
     return { readmes: {}, topLevelEntries: [], mentionedFiles: {} };
   }
   const context = {
@@ -1069,7 +1315,7 @@ async function collectContext(projectDir, mentionedFiles = [], config = DEFAULT_
   const keywords = config.excludedKeywords;
   const maxFileBytes = config.maxFileBytes ?? DEFAULT_CONTEXT_CONFIG.maxFileBytes;
   const agentsPath = joinPath(projectDir, "AGENTS.md");
-  const agentsContent = await safeReadFile(workspace, agentsPath, maxFileBytes);
+  const agentsContent = await safeReadFile(workspace, agentsPath, maxFileBytes, log);
   if (agentsContent !== null && !isExcluded("AGENTS.md", keywords)) {
     context.agentsMd = agentsContent;
     totalChars += agentsContent.length;
@@ -1082,14 +1328,18 @@ async function collectContext(projectDir, mentionedFiles = [], config = DEFAULT_
       if (totalChars >= config.maxChars) continue;
       if (/^README/i.test(name) && !isExcluded(name, keywords)) {
         const filePath = entry.path || joinPath(projectDir, name);
-        const content = await safeReadFile(workspace, filePath, maxFileBytes);
+        const content = await safeReadFile(workspace, filePath, maxFileBytes, log);
         if (content !== null) {
           context.readmes[name] = content;
           totalChars += content.length;
         }
       }
     }
-  } catch {
+  } catch (err) {
+    log?.warn("context.listDirFailed", {
+      projectDir,
+      error: err instanceof Error ? err.message : String(err)
+    });
   }
   for (const docDir of config.docDirectories) {
     if (totalChars >= config.maxChars) break;
@@ -1101,12 +1351,16 @@ async function collectContext(projectDir, mentionedFiles = [], config = DEFAULT_
         if (totalChars >= config.maxChars) break;
         if (isExcluded(name, keywords)) continue;
         const filePath = joinPath(joinPath(projectDir, docDir), name);
-        const content = await safeReadFile(workspace, filePath, maxFileBytes);
+        const content = await safeReadFile(workspace, filePath, maxFileBytes, log);
         if (content === null) continue;
         docFiles[`${docDir}/${name}`] = content;
         totalChars += content.length;
       }
-    } catch {
+    } catch (err) {
+      log?.debug("context.docDirSkipped", {
+        docDir,
+        error: err instanceof Error ? err.message : String(err)
+      });
     }
   }
   if (config.includeMentions) {
@@ -1114,7 +1368,7 @@ async function collectContext(projectDir, mentionedFiles = [], config = DEFAULT_
       if (totalChars >= config.maxChars) break;
       const targetPath = joinPath(projectDir, filePath);
       if (isExcluded(basename(targetPath), keywords)) continue;
-      const content = await safeReadFile(workspace, targetPath, maxFileBytes);
+      const content = await safeReadFile(workspace, targetPath, maxFileBytes, log);
       if (content !== null) {
         context.mentionedFiles[filePath] = content;
         totalChars += content.length;
@@ -1149,14 +1403,33 @@ ${content}`);
   }
   return parts.join("\n\n");
 }
-async function safeReadFile(workspace, filePath, maxFileBytes) {
+async function safeReadFile(workspace, filePath, maxFileBytes, log) {
   try {
     const info = await workspace.StatAsync(filePath);
-    if (!info.exists || info.isDir) return null;
-    if (info.size > maxFileBytes) return null;
+    if (!info.exists || info.isDir) {
+      log?.debug("context.fileSkipped", { path: filePath, reason: "missing" });
+      return null;
+    }
+    if (info.size > maxFileBytes) {
+      log?.debug("context.fileSkipped", {
+        path: filePath,
+        reason: "tooLarge",
+        size: info.size,
+        maxFileBytes
+      });
+      return null;
+    }
     const result = await workspace.ReadFileAsync(filePath);
-    return typeof result?.text === "string" ? result.text : null;
-  } catch {
+    if (typeof result?.text !== "string") {
+      log?.debug("context.fileSkipped", { path: filePath, reason: "empty" });
+      return null;
+    }
+    return result.text;
+  } catch (err) {
+    log?.warn("context.readFileFailed", {
+      path: filePath,
+      error: err instanceof Error ? err.message : String(err)
+    });
     return null;
   }
 }
@@ -1231,9 +1504,10 @@ function formatSessionContext(messages) {
 
 ${lines.join("\n\n")}`;
 }
-async function collectSessionContext(server, sessionId, settings) {
+async function collectSessionContext(server, sessionId, settings, log) {
   if (settings.sessionContextMessages <= 0) return "";
   if (server === void 0 || sessionId === null || sessionId === void 0 || sessionId === "") {
+    log?.debug("session.noServer", { hasSessionId: sessionId !== null && sessionId !== void 0 });
     return "";
   }
   try {
@@ -1244,15 +1518,28 @@ async function collectSessionContext(server, sessionId, settings) {
       void 0,
       void 0
     );
-    if (!response.ok || response.status < 200 || response.status >= 300) return "";
+    if (!response.ok || response.status < 200 || response.status >= 300) {
+      log?.warn("session.messagesFailed", {
+        sessionId,
+        status: response.status,
+        ok: response.ok,
+        error: response.error
+      });
+      return "";
+    }
     const messages = normalizeSessionMessages(extractMessageList(response.json));
     const recent = selectRecentMessages(
       messages,
       settings.sessionContextMessages,
       settings.sessionContextMaxChars
     );
+    log?.debug("session.collected", { sessionId, messages: messages.length, used: recent.length });
     return formatSessionContext(recent);
-  } catch {
+  } catch (err) {
+    log?.warn("session.messagesFailed", {
+      sessionId,
+      error: err instanceof Error ? err.message : String(err)
+    });
     return "";
   }
 }
@@ -1276,7 +1563,7 @@ function safe(fn) {
     return void 0;
   }
 }
-var GROUP_ORDER = ["model", "projectContext", "sessionContext", "request"];
+var GROUP_ORDER = ["model", "projectContext", "sessionContext", "request", "advanced"];
 function currentListValue(settings, key) {
   return settings[key];
 }
@@ -1302,6 +1589,19 @@ var init_default = import_plugin.default.defineWindow((ctx) => {
     } catch {
     }
   };
+  const toastInfo = (title, description) => {
+    try {
+      if (typeof toast?.Show === "function") {
+        toast.Show({
+          title,
+          description
+        });
+        return;
+      }
+      toast?.Error(title, description);
+    } catch {
+    }
+  };
   const i18n = ctx.GetService("I18n");
   let t = createTranslator(i18n);
   const localizeError = (result) => {
@@ -1316,11 +1616,17 @@ var init_default = import_plugin.default.defineWindow((ctx) => {
   );
   const refresh = ctx.CreateSignal();
   let settings = resolveSettings(ctx.options, safe(() => settingsStore?.Get()));
+  let logger = createLogger({
+    level: settings.logLevel,
+    fullContent: settings.logFullContent,
+    keywords: settings.contextExcludedKeywords
+  });
   let pill;
   const adapter = new ModelAdapter({
     catalog: {
       List: () => models === void 0 ? [] : safe(() => models.List()) ?? []
     },
+    log: logger,
     completion: {
       complete: (request) => completeViaHostServer(
         { server, directory: directory(), requestTimeoutMs: request.requestTimeoutMs },
@@ -1335,7 +1641,18 @@ var init_default = import_plugin.default.defineWindow((ctx) => {
     }
   });
   const applySettings = (next) => {
+    const wasFullContent = settings.logFullContent;
     settings = next;
+    logger = createLogger({
+      level: settings.logLevel,
+      fullContent: settings.logFullContent,
+      keywords: settings.contextExcludedKeywords
+    });
+    adapter.setLogger(logger);
+    if (!wasFullContent && settings.logFullContent) {
+      logger.warn("settings.fullContentEnabled", { level: settings.logLevel });
+      toastInfo(t("toast.logFullContentTitle"), t("toast.logFullContentDescription"));
+    }
     adapter.setConfig({ mode: next.modelMode, customModel: next.customModel });
     refresh.Fire();
     pill?.Refresh();
@@ -1357,20 +1674,45 @@ var init_default = import_plugin.default.defineWindow((ctx) => {
         console.error("[prompt-optimizer] failed to write composer text", err);
       }
     },
+    getSessionId: () => safe(() => sessions?.Routed()?.id) ?? null,
+    getResultApplyMode: () => settings.resultApplyMode,
+    onPendingResult: (sessionId) => {
+      pill?.Refresh();
+      if (controller.hasPendingResult() && safe(() => sessions?.Routed()?.id) === sessionId) {
+        toastInfo(t("toast.resultReadyTitle"), t("toast.resultReadyDescription"));
+      }
+    },
     runOptimization: async (draft, signal) => {
       adapter.setComposerModel(safe(() => composer.Model()) ?? null);
+      const startedAt = Date.now();
+      logger.debug("optimization.started", {
+        sessionId: safe(() => sessions?.Routed()?.id) ?? null,
+        draftChars: draft.length
+      });
       const mentions = extractMentions(draft);
       const dir = directory();
-      const context = dir !== void 0 ? await collectContext(dir, mentions, contextConfigFrom(settings), workspace) : void 0;
+      const context = dir !== void 0 ? await collectContext(dir, mentions, contextConfigFrom(settings), workspace, logger) : void 0;
       const contextBlock = context !== void 0 ? formatContext(context) : "";
       const sessionId = safe(() => sessions?.Routed()?.id) ?? null;
-      const sessionBlock = await collectSessionContext(server, sessionId, settings);
+      const sessionBlock = await collectSessionContext(server, sessionId, settings, logger);
       const request = buildOptimizationRequest(draft, contextBlock, sessionBlock);
+      logger.debug("prompt.assembled", {
+        contextChars: contextBlock.length,
+        sessionChars: sessionBlock.length
+      });
       const result = await adapter.optimize(request, {
         signal,
         directory: dir,
         requestTimeoutMs: settings.requestTimeoutSeconds * 1e3
       });
+      logger[result.ok ? "info" : "error"](
+        result.ok ? "optimization.succeeded" : "optimization.failed",
+        {
+          durationMs: Date.now() - startedAt,
+          code: result.code,
+          resultChars: result.text?.length ?? 0
+        }
+      );
       if (!result.ok && controller.getStatus() !== "cancelled") {
         toastError(t("toast.failedTitle"), localizeError(result));
       }
@@ -1428,7 +1770,8 @@ var init_default = import_plugin.default.defineWindow((ctx) => {
     model: "settings.sectionModel",
     projectContext: "settings.sectionProjectContext",
     sessionContext: "settings.sectionSessionContext",
-    request: "settings.sectionRequest"
+    request: "settings.sectionRequest",
+    advanced: "settings.sectionAdvanced"
   };
   const rowIdOf = (def) => def.id ?? `prompt-optimizer.${def.key}`;
   const buildRow = (view, def, current, modelOptions) => {
@@ -1501,6 +1844,25 @@ var init_default = import_plugin.default.defineWindow((ctx) => {
         const editor = listEditors.get(def.key);
         if (editor === void 0) return ui.settingsRow(rowProps);
         return ui.settingsRow(rowProps, ui.field({ editor }));
+      }
+      case "choice": {
+        const value = currentListValue(current, def.key);
+        const options = (def.choices ?? []).map((choice) => ({
+          value: choice,
+          label: choice
+        }));
+        return ui.settingsRow(
+          rowProps,
+          ui.select({
+            value: typeof value === "string" ? value : void 0,
+            options,
+            onChange: view.Handler((event) => {
+              if (typeof event.value === "string") {
+                saveSettings({ ...current, [def.key]: event.value });
+              }
+            })
+          })
+        );
       }
     }
   };
@@ -1616,6 +1978,16 @@ var init_default = import_plugin.default.defineWindow((ctx) => {
           detail: t("row.cancel.detail"),
           run: () => {
             controller.cancel();
+          }
+        });
+      }
+      if (controller.hasPendingResult()) {
+        rows.push({
+          id: "apply-pending",
+          label: t("row.applyPending.label"),
+          detail: t("row.applyPending.detail"),
+          run: () => {
+            controller.applyPendingResult();
           }
         });
       }

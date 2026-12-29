@@ -13,6 +13,15 @@
  *   (user edit or submit), the late result is discarded.
  * - Every successful write-back pushes an undo entry; `undo()` restores
  *   the original draft text exactly.
+ * - Switching sessions no longer cancels a running optimization: it keeps
+ *   running in the background and its result is bound to the session that
+ *   started it (`originSessionId`). A result that arrives while the user
+ *   is in another session is parked in a bounded pending table (max 5,
+ *   oldest evicted first) and never written into the current composer.
+ *   Returning to the originating session applies it per
+ *   `getResultApplyMode()`: "auto" fills the composer when the draft is
+ *   unchanged, "manual" only notifies and waits for `applyPendingResult()`.
+ * - Undo snapshots are stored per session.
  */
 
 import {
@@ -30,6 +39,12 @@ export interface RunOutcome {
   error?: string;
 }
 
+/** A finished result waiting for the session that started it. */
+interface PendingResult {
+  op: Operation;
+  text: string;
+}
+
 export interface GuiControllerDeps {
   /** Current composer draft text. */
   getComposerText(): string;
@@ -39,12 +54,26 @@ export interface GuiControllerDeps {
   runOptimization(draft: string, signal: AbortSignal): Promise<RunOutcome>;
   /** Called whenever the visible state may have changed (pill refresh). */
   onStateChange?(): void;
+  /** Id of the currently routed session; null/undefined when unknown. */
+  getSessionId?(): string | null;
+  /** How a background result is applied on return: "manual" (default) or "auto". */
+  getResultApplyMode?(): "manual" | "auto";
+  /** Fires when a result is ready for (or parked against) a session. */
+  onPendingResult?(sessionId: string): void;
 }
+
+/** Maximum number of parked background results kept at once. */
+const PENDING_LIMIT = 5;
 
 export class GuiController {
   private readonly deps: GuiControllerDeps;
-  private readonly undoStack = new UndoStack();
   private readonly cancelledOpIds = new Set<string>();
+  /** Undo stacks keyed by session id (null = no session context). */
+  private readonly undoBySession = new Map<string | null, UndoStack>();
+  /** Parked results keyed by the session that started them. */
+  private readonly pending = new Map<string, PendingResult>();
+  /** Originating session per operation id, so a late result finds its home. */
+  private readonly opOrigins = new Map<string, string | null>();
 
   private status: OptimizerState = "idle";
   private latestOpId: string | null = null;
@@ -55,6 +84,10 @@ export class GuiController {
   private editedWhileRunning = false;
   /** Guard so our own SetText does not count as a user edit. */
   private selfWriting = false;
+  /** Session the current/last operation was started from. */
+  private originSessionId: string | null = null;
+  /** True while a running operation belongs to a session the user left. */
+  private backgrounded = false;
 
   constructor(deps: GuiControllerDeps) {
     this.deps = deps;
@@ -88,7 +121,47 @@ export class GuiController {
   }
 
   canUndo(): boolean {
-    return !this.undoStack.isEmpty();
+    return this.undoFor(this.currentSessionId()).size() > 0;
+  }
+
+  /** True when a parked result is waiting for the session the user is in. */
+  hasPendingResult(): boolean {
+    const current = this.currentSessionId();
+    return current !== null && this.pending.has(current);
+  }
+
+  /**
+   * Apply the parked result of the current session, if any. Returns false
+   * when there is nothing to apply.
+   */
+  applyPendingResult(): boolean {
+    const current = this.currentSessionId();
+    if (current === null) return false;
+    const pending = this.pending.get(current);
+    if (pending === undefined) return false;
+    this.pending.delete(current);
+    this.markSelfWrite(pending.text);
+    this.undoFor(current).push(pending.op);
+    this.status = "succeeded";
+    this.notify();
+    return true;
+  }
+
+  private currentSessionId(): string | null {
+    try {
+      return this.deps.getSessionId?.() ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  private undoFor(sessionId: string | null): UndoStack {
+    let stack = this.undoBySession.get(sessionId);
+    if (stack === undefined) {
+      stack = new UndoStack();
+      this.undoBySession.set(sessionId, stack);
+    }
+    return stack;
   }
 
   private notify(): void {
@@ -111,6 +184,9 @@ export class GuiController {
     const op = createOperation(draft);
     this.latestOpId = op.id;
     this.activeOp = op;
+    this.originSessionId = this.currentSessionId();
+    this.opOrigins.set(op.id, this.originSessionId);
+    this.backgrounded = false;
     this.lastError = null;
     this.editedWhileRunning = false;
     this.status = "running";
@@ -125,11 +201,11 @@ export class GuiController {
   /** Mark the running operation cancelled and stop its polling. */
   cancel(): void {
     if (this.status !== "running" || this.activeOp === null) return;
-    const opId = this.activeOp.id;
-    this.cancelledOpIds.add(opId);
+    this.cancelledOpIds.add(this.activeOp.id);
     const cancelled = transition(this.activeOp, "cancelled");
     if (cancelled !== null) this.activeOp = cancelled;
     this.status = "cancelled";
+    this.backgrounded = false;
     this.abort?.abort();
     this.notify();
   }
@@ -152,34 +228,89 @@ export class GuiController {
     }
   }
 
-  /** The prompt was submitted while running: treat it as a cancellation. */
+  /**
+   * The prompt was submitted while running. In the originating session the
+   * submission acts as a cancellation; a backgrounded operation of another
+   * session keeps running because its result belongs to that session.
+   */
   onSubmitted(): void {
-    if (this.status === "running") this.cancel();
+    if (this.status !== "running") return;
+    if (this.backgrounded) return;
+    this.cancel();
   }
 
   /**
-   * The active session changed (or the routed session became undefined).
-   * Cancels any in-flight run, drops its late result, clears undo history
-   * and returns to idle so nothing from the previous session leaks into
-   * the new one's composer.
+   * The routed session changed. An in-flight optimization is NOT cancelled:
+   * it keeps running and its result is bound to the session that started
+   * it. The visible pill state resets for the new session; a parked result
+   * waiting for the new session is applied automatically in "auto" mode
+   * (when the draft is unchanged) or surfaced for manual apply.
    */
   onSessionChanged(): void {
-    const running = this.activeOp;
-    if (running !== null) this.cancelledOpIds.add(running.id);
-    this.abort?.abort();
-    this.abort = null;
-    this.activeOp = null;
-    this.latestOpId = null;
-    this.undoStack.clear();
+    const current = this.currentSessionId();
+
+    if (this.status === "running" && this.activeOp !== null) {
+      // Keep the request alive; if the user is not back in the originating
+      // session when it settles, the result is parked for that session.
+      this.backgrounded = true;
+      this.editedWhileRunning = false;
+      this.status = "idle";
+      this.lastError = null;
+      this.notify();
+      return;
+    }
+
+    if (this.backgrounded && this.activeOp !== null) {
+      // Still in flight. Back in the originating session the running pill
+      // returns so the user can see it and cancel; elsewhere it stays idle.
+      if (current === this.opOrigins.get(this.activeOp.id)) {
+        this.backgrounded = false;
+        this.status = "running";
+        this.notify();
+        return;
+      }
+      this.status = "idle";
+      this.notify();
+      return;
+    }
+
+    // Not running: offer a parked result for the session we arrived in.
+    if (current !== null && this.pending.has(current)) {
+      const pending = this.pending.get(current);
+      if (
+        this.getApplyMode() === "auto" &&
+        pending !== undefined &&
+        this.deps.getComposerText() === pending.op.originalText
+      ) {
+        this.applyPendingResult();
+        return;
+      }
+      this.status = "idle";
+      this.notify();
+      try {
+        this.deps.onPendingResult?.(current);
+      } catch {
+        // A notification failure must never break the session flow.
+      }
+      return;
+    }
+
     this.status = "idle";
     this.lastError = null;
-    this.editedWhileRunning = false;
     this.notify();
+  }
+
+  private getApplyMode(): "manual" | "auto" {
+    try {
+      return this.deps.getResultApplyMode?.() === "auto" ? "auto" : "manual";
+    } catch {
+      return "manual";
+    }
   }
 
   /** Restore the original draft text of the last successful optimization. */
   undo(): string | null {
-    const original = this.undoStack.pop();
+    const original = this.undoFor(this.currentSessionId()).pop();
     if (original === null) return null;
     this.markSelfWrite(original);
     if (this.status !== "running") this.status = "idle";
@@ -212,7 +343,36 @@ export class GuiController {
 
   private settle(op: Operation, outcome: RunOutcome): void {
     // A cancelled operation never writes back, even if the result is late.
-    if (this.cancelledOpIds.has(op.id)) return;
+    if (this.cancelledOpIds.has(op.id)) {
+      this.opOrigins.delete(op.id);
+      return;
+    }
+
+    // The origin is bound to the operation, not to the controller: a second
+    // run started in another session must not move the first one's home.
+    const origin = this.opOrigins.get(op.id) ?? this.originSessionId;
+    this.opOrigins.delete(op.id);
+    const current = this.currentSessionId();
+    const belongsToOrigin = origin === null || current === null || current === origin;
+
+    if (!belongsToOrigin) {
+      // The user moved to another session: park the result for the
+      // originating session instead of touching this composer.
+      if (outcome.ok && typeof outcome.text === "string") {
+        this.parkPending(origin as string, {
+          op,
+          text: outcome.text,
+        });
+        try {
+          this.deps.onPendingResult?.(origin as string);
+        } catch {
+          // Notification failures never break the flow.
+        }
+      }
+      if (this.activeOp?.id === op.id) this.activeOp = null;
+      return;
+    }
+
     // Only the latest operation may write back; a superseded one is dropped.
     if (this.latestOpId !== null && op.id !== this.latestOpId) return;
 
@@ -242,9 +402,20 @@ export class GuiController {
       return;
     }
 
-    this.undoStack.push(succeeded);
+    this.undoFor(origin).push(succeeded);
     this.markSelfWrite(outcome.text ?? "");
     this.status = "succeeded";
     this.notify();
+  }
+
+  private parkPending(sessionId: string, pending: PendingResult): void {
+    // Refresh recency, then enforce the cap by evicting the oldest entry.
+    this.pending.delete(sessionId);
+    this.pending.set(sessionId, pending);
+    while (this.pending.size > PENDING_LIMIT) {
+      const oldest = this.pending.keys().next();
+      if (oldest.done === true) break;
+      this.pending.delete(oldest.value);
+    }
   }
 }

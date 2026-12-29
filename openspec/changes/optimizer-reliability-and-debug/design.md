@@ -81,6 +81,26 @@
 
 不新增设置去外置系统提示词/节名/正则（审计已定为内部约定）。只把"文档目录读取的文件类型"（当前写死 `.md`）记为后续小项：它是用户可调的，但属于 `prompt-optimizer-settings` 能力，等 `settings-and-session-context` 归档后再加 delta，避免两个变更同时改同一需求。本轮把这一结论写进 `doc/hardcoded-config-audit.md` v2。
 
+## 已有成熟方案调研（2026-12-30）
+
+实现前对四个方向做了现成方案调研，结论是：**没有可以直接引入的依赖，但每一项都有经过验证的成熟模式可以照搬**。
+
+| 方向 | 候选方案 | 结论 | 依据 |
+|------|---------|------|------|
+| 日志分级 | `pino`、`winston` | 不采用。两者都是 Node 专用：pino 依赖 worker 线程/进程对象，winston 的 transport 面向文件输出，插件跑在 webview 里两者都用不上 | pino 文档明确面向 Node.js 服务端 |
+| 日志分级 | `debug`（visionmedia） | 不引入，但借鉴其"用户自己控制开关"思路。它是浏览器端最成熟的日志库（约 4KB、零依赖、`localStorage` 控制命名空间），但模型只有命名空间白名单，没有级别、没有内容/元数据分离、没有掩码；且本插件配置已统一走 OpenCode Store，再引入 localStorage 开关会出现两个配置入口 | npmjs.com/package/debug#browser-support |
+| 日志分级 | syslog 五级（off/error/warn/info/debug） | 采用。这是行业标准分级（源自 syslog RFC 5424，pino、log4j 等均沿用），自研约百行的小模块即可 | RFC 5424；各家日志库文档 |
+| 掩码 | `fast-redact`/`redact`（pino 内置同款） | 不引入，但采用其两条经验：①必须在写入前掩码，序列化后再处理会漏（fast-redact 文档自述的 caveat）；②掩码值用固定占位符。我们是自由文本场景，按关键字＋正则匹配，路径式 redact 用不上 | github.com/davidmarkclements/fast-redact |
+| 环形缓冲 | `ringbuffer-js`、blessed 内置实现 | 不引入。固定数组＋写满覆盖最旧条目的模式很成熟，200 条元数据体量极小，自研十行代码即可 | 各环形缓冲库 README |
+| 切会话后台续跑 | 无现成库 | 这是宿主特有的业务编排，市面上没有对应库。采用的两条通用模式：结果绑定发起会话 ID（而非读取"当前会话"这类瞬时状态）；取消用浏览器标准 `AbortController` | — |
+
+用过的搜索词：`pino vs winston vs debug Electron renderer logging`、`pino redact options secrets masking`、`debug npm package browser localStorage`、`fast-redact caveats performance`、`javascript ring buffer fixed size logging`、`opencode plugin console logging best practice`。没有命中的方向：没有搜到 OpenCode 官方或社区插件里现成的分级日志实现可参考。
+
+来源链接：
+- https://npmjs.com/package/debug（浏览器支持一节）
+- https://github.com/davidmarkclements/fast-redact（README caveat）
+- https://github.com/pinojs/pino（redact 配置与 Node-only 定位）
+
 ## Risks / Trade-offs
 
 - **日志泄密**：全量内容日志可能带出敏感内容。缓解：默认关闭＋打开即告警＋关键字掩码＋不落盘。

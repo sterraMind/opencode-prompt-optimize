@@ -1,7 +1,7 @@
 # 安装指南
 
-**版本**: 1.0.9  
-**最后更新**: 2026-12-28
+**版本**: 1.0.10  
+**最后更新**: 2026-12-30
 
 ## 概述
 
@@ -163,7 +163,9 @@ capabilities = ["server-write"]
 }
 ```
 
-常用几项：`contextMaxChars`（项目上下文字符上限，默认 8000）、`contextMaxFileKb`（单文件上限，默认 32）、`contextDocDirectories`（读取 `.md` 的目录，默认 `doc, docs`）、`contextExcludedKeywords`（排除关键字）、`sessionContextMessages`（携带最近几条会话消息，默认 6，0 关闭）、`sessionContextMaxChars`（这些消息的字符上限，默认 6000）、`requestTimeoutSeconds`（超时，默认 120）。全部设置的默认值、范围与说明见 [configuration.md](configuration.md)。
+常用几项：`contextMaxChars`（项目上下文字符上限，默认 8000）、`contextMaxFileKb`（单文件上限，默认 32）、`contextDocDirectories`（读取 `.md` 的目录，默认 `doc, docs`）、`contextExcludedKeywords`（排除关键字）、`sessionContextMessages`（携带最近几条会话消息，默认 6，0 关闭）、`sessionContextMaxChars`（这些消息的字符上限，默认 6000）、`requestTimeoutSeconds`（超时，默认 120）、`logLevel`（Desktop 诊断日志级别，默认 `warn`）、`logFullContent`（日志附带正文，默认关）、`resultApplyMode`（切回会话时后台结果的应用方式，默认 `manual`）。全部设置的默认值、范围与说明见 [configuration.md](configuration.md)。
+
+`logLevel`（诊断日志级别，默认 `warn`）、`logFullContent`（日志附带正文，默认关闭）与 `resultApplyMode`（切回会话时如何应用后台结果，默认 `manual`）只影响 Desktop 界面插件，在设置页「高级」分组里调整；它们同样可以作为 `opencode.json` 插件选项写入，但对 Web / TUI 的 `/optimize` 命令没有作用。
 
 模型选择不需要改代码：在 Desktop 的 Settings → **Prompt Optimizer**（中文为「提示词优化器」）中打开「Use a custom model」（中文为「使用自定义模型」）并选择模型即可；关闭该开关时使用输入框当前选中的模型。配置保存在宿主 Store 的 `modelConfig` 中，重启后保留。
 
@@ -210,7 +212,20 @@ capabilities = ["server-write"]
 
 - 单次模型请求默认超时 120 秒，超时后提示 "Model call timed out"（中文为「模型调用超时」），可重试
 - 检查本地 OpenCode 服务器状态与日志
-- 优化结果不理想时，尝试调整 `maxChars` 或换用更强的模型
+- 优化结果不理想时，尝试调整 `contextMaxChars` 或换用更强的模型
+
+### 优化没有读取上下文
+
+- 在 Settings → Prompt Optimizer 的「高级」分组里把 `logLevel`（「日志级别」）临时调到 `debug`，打开 Help → Toggle Developer Tools → Console，看前缀为 `[prompt-optimizer]` 的输出
+- `context.noWorkspace`（warn）表示拿不到宿主 Workspace 服务，项目上下文整段为空；`context.listDirFailed`（warn）表示列目录被拒绝；`context.fileSkipped`（debug，带 `reason`）表示单个文件被跳过
+- `session.messagesFailed`（warn，带 `status`）表示会话消息接口返回非 2xx；`session.collected`（debug）里的 `messages` 为 0 表示会话里还没有可用的对话
+- 需要看草稿、拼装后的提示词或模型输出正文时，再打开 `logFullContent`（「记录完整正文」）；密钥样式的内容会替换为 `***`，但打开时仍会弹一次提醒，排查完请关掉
+
+### 切换会话后找不到优化结果
+
+- 优化在请求期间切换会话不会中断，结果记在发起它的会话名下；切回该会话时，输入框上方按钮菜单里有「应用」一项（`resultApplyMode` 为 `manual`），或已自动填入（`auto`，且草稿没被改动）
+- 在别的会话里提交消息不会取消后台的那次优化；只有显式点「取消」才会中断
+- 内存里最多保留 5 个会话的待取结果，重启 Desktop 后清空
 
 ## 卸载
 
@@ -232,3 +247,4 @@ capabilities = ["server-write"]
 | 1.0.7 | 2026-12-27 | 安装方式按 2.6.7 行为重写：npm 包名登记为推荐方式（服务端与 Desktop 界面同一条生效），源码目录为开发方式，`scripts/install-plugin.mjs` 改为 Desktop 2.6.5 旧版兼容 |
 | 1.0.8 | 2026-12-28 | 「配置」一节改为指向 `gui/src/settings-schema.ts` 的 11 个设置与 `opencode.json` 插件选项示例，不再要求编辑 `DEFAULT_CONTEXT_CONFIG` |
 | 1.0.9 | 2026-12-28 | 补充 `rc` 标签预发布版本的安装命令，说明 npm 的 `latest` 与 `rc` 两个标签 |
+| 1.0.10 | 2026-12-30 | 「配置」常用项补充 `logLevel`、`logFullContent`、`resultApplyMode`；故障排查新增「优化没有读取项目或会话上下文」（按日志事件定位、临时打开正文日志），修正过时的 `maxChars` 为 `contextMaxChars` |

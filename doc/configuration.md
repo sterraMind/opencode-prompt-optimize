@@ -1,7 +1,7 @@
 # 配置文档
 
-**版本**: 1.4.0  
-**最后更新**: 2026-12-28
+**版本**: 1.5.0  
+**最后更新**: 2026-12-30
 
 ## 概述
 
@@ -24,8 +24,11 @@ OpenCode Prompt Optimizer 插件通过 OpenCode Desktop 的 GUI 插件契约（1
 | `sessionContextMessages` | 数字 | 6 | 0–40 | 优化请求携带当前会话最近几条消息，0 表示关闭 |
 | `sessionContextMaxChars` | 数字 | 6000 | 500–50000 | 这些消息的总字符上限 |
 | `requestTimeoutSeconds` | 数字 | 120 | 5–300 | 一次优化请求的超时时间 |
+| `logLevel` | 下拉 | `warn` | `off` / `error` / `warn` / `info` / `debug` | 诊断日志记录到哪一级；只影响 Desktop 开发者工具里的控制台输出与内存中的最近事件，不写磁盘 |
+| `logFullContent` | 开关 | 关闭 | — | 打开且 `logLevel` 为 `debug` 时，日志附带草稿、收集到的上下文与模型输出正文；密钥样式的内容会被替换为 `***`。打开时会弹出一次提醒 |
+| `resultApplyMode` | 下拉 | `manual` | `manual` / `auto` | 切回发起优化的会话时如何应用后台完成的结果：`manual` 先提示、点「应用」才写入；`auto` 在草稿没被改动时直接写入（仍可撤销），改过则转为提示 |
 
-设置页按四组显示：模型、项目上下文、会话上下文、请求。数字项用滑块调整，松开时才保存；文本项按逗号分隔解析，空项会被去掉。
+设置页按五组显示：模型、项目上下文、会话上下文、请求、高级。数字项用滑块调整，松开时才保存；文本项按逗号分隔解析，空项会被去掉。
 
 `opencode.json` 里的写法：
 
@@ -121,7 +124,7 @@ export default plugin.defineWindow((ctx) => {
 | `composer`（默认） | 输入框当前选中的模型（`Composer.Model()`） | 不需要额外配置，切换输入框模型即切换优化模型 |
 | `custom` | 设置页 `model` 选择的模型 | 与输入框模型解耦；未选择或模型不在目录中时报错，**不会**回退到输入框模型 |
 
-设置入口在 Desktop 的 Settings → **Prompt Optimizer** 页面（由 `ctx.AddSettingsPage` 注册，id 为 `opencode-prompt-optimizer`）。页面按 `SETTINGS_SCHEMA` 的四组渲染：模型（开关 + 模型下拉）、项目上下文、会话上下文、请求。模型下拉的选项来自 `Models.List()`，显示为 `模型名 (providerId)`。
+设置入口在 Desktop 的 Settings → **Prompt Optimizer** 页面（由 `ctx.AddSettingsPage` 注册，id 为 `opencode-prompt-optimizer`）。页面按 `SETTINGS_SCHEMA` 的五组渲染：模型（开关 + 模型下拉）、项目上下文、会话上下文、请求、高级（日志级别下拉、正文日志开关、后台结果应用方式下拉）。模型下拉的选项来自 `Models.List()`，显示为 `模型名 (providerId)`。
 
 配置写入宿主 Store 服务的 `modelConfig`（`plugin.toml` 中的 `[[stores]]` 声明），因此跨窗口同步、重启后保留；其他窗口修改配置时，本窗口通过 `StoreValue.Changed` 信号自动重新应用。
 
@@ -140,9 +143,9 @@ Desktop 界面（`gui/init.js`）与 Web / TUI（`gui/index.ts` 服务端插件�
 要点：
 
 - 优化请求是一次独立的无状态生成，插件**从不**向用户当前活跃的会话发送消息
-- 插件不读取、不存储任何 API 密钥或凭据，也不把草稿写入日志
+- 插件不读取、不存储任何 API 密钥或凭据；默认不把草稿写入日志，只有 `logFullContent` 打开且 `logLevel` 为 `debug` 时才记录正文，并且先做掩码
 - 超时后报 "Model call timed out"，与"模型不可用""无可用模型""已取消"是不同的错误消息；超时时长由 `requestTimeoutSeconds` 决定
-- 切换会话时进行中的优化会被取消，撤销栈清空，避免上一个会话的结果写回新会话的输入框
+- 切换会话时进行中的优化**继续在后台运行**，结果绑定在发起它的会话上；用户切回该会话时按 `resultApplyMode` 应用，撤销记录按会话分别保存。在别的会话里提交消息不会取消后台的那次优化，只有显式点「取消」才会中断
 
 ### Web 与 TUI（服务端插件）
 
@@ -165,6 +168,41 @@ Desktop 界面（`gui/init.js`）与 Web / TUI（`gui/index.ts` 服务端插件�
 - 错误提示按错误类型映射到翻译键（`errorMessageKey`），带参数的消息用 `{{name}}` 占位符插值；没有对应翻译键的错误回退为英文原文
 
 新增或修改文案时只改 `gui/src/i18n.ts`，然后执行 `node scripts/gen-locales.mjs` 重新生成两份 json；单元测试 `gui/test/i18n.test.ts` 会检查两种语言的键集合一致。
+
+## 调试日志与后台结果
+
+### 日志分级
+
+Desktop 端有一套按级别过滤的诊断日志（`gui/src/debug-log.ts`），输出前缀为 `[prompt-optimizer]`，在 Help → Toggle Developer Tools → Console 里查看。级别沿用 syslog 的五级：`off`、`error`、`warn`、`info`、`debug`，配置到某一级就记录该级及更严重的全部事件。默认 `warn`，所以生产环境下只看到异常，不刷屏。
+
+日志只记录事件名和元数据，例如：
+
+| 事件名 | 级别 | 何时记录 | 元数据 |
+|--------|------|----------|--------|
+| `context.noWorkspace` | warn | 拿不到宿主 Workspace 服务，项目上下文整段为空 | `projectDir` |
+| `context.listDirFailed` | warn | 列顶层目录失败 | `projectDir`、`error` |
+| `context.fileSkipped` | debug | 文件不存在、超过 `contextMaxFileKb` 或读出来是空的 | `path`、`reason`（`missing` / `tooLarge` / `empty`） |
+| `context.readFileFailed` | warn | 单个文件读取抛错 | `path`、`error` |
+| `session.noServer` | debug | 拿不到 Server 服务，会话上下文为空 | `hasSessionId` |
+| `session.messagesFailed` | warn | `GET /api/session/{id}/message` 返回非 2xx 或抛错 | `status`、`ok`、`error` |
+| `session.collected` | debug | 会话上下文收集完成 | `sessionId`、`messages`、`used` |
+| `model.requestFailed` | error | 模型调用失败、超时或被取消 | `code`、`error`、`timeout` |
+
+排查「优化没有读取上下文」时，把 `logLevel` 临时调到 `debug`，看 `context.*` 与 `session.*` 事件就能定位是哪一步返回了空。日志不写磁盘；内存里只保留最近 200 条事件，供后续「查看优化过程」功能读取。
+
+### 全量正文日志
+
+`logFullContent` 打开且 `logLevel` 为 `debug` 时，`optimization.started`、`prompt.assembled` 等事件会附带草稿、拼装后的提示词与模型输出正文。写入前会经过掩码：`token: xxx`、`password=xxx` 这类键值对的值替换为 `***`，`Bearer xxx` 替换为 `Bearer ***`，任何包含 `contextExcludedKeywords` 里关键词的词替换为 `***`。打开这个开关时界面会弹一次提醒，排查完请关掉。
+
+### 切换会话后的后台结果
+
+优化在请求期间切换会话不再中断：
+
+1. 请求继续跑，结果绑定在发起它的会话 id 上（每个操作各记自己的来源会话，在别的会话里再发起一次也不会改动前一次的归属）
+2. 结果到达时用户在别的会话 → 结果放进内存里的待取表（按会话 id 存放，最多 5 条，超出按最久未用淘汰），不碰当前输入框
+3. 切回发起会话时按 `resultApplyMode` 处理：`manual` 提示「结果已就绪」，输入框上方按钮菜单里出现「应用」一项；`auto` 在当前草稿与发起时的草稿完全一致时直接写入并保留撤销记录，不一致时转为 `manual` 的提示方式
+4. 请求还没结束就切回发起会话，按钮恢复显示「正在优化」，可以点「取消」
+5. 撤销记录按会话分别保存，切到别的会话后「撤销」只作用于当前会话收到的结果
 
 ## 安装与试运行
 
@@ -240,3 +278,4 @@ Desktop 界面插件与服务器插件读取不同的位置，需要分别处理
 | 1.2.0 | 2026-12-25 | 新增服务端入口 `gui/index.ts`，Web 与 TUI 通过 `/optimize` 命令调用；结果写回当前会话收件箱且不自动启动 Agent；服务端上下文收集包含 `doc/`、`docs/` 与 @ 提及文件 |
 | 1.3.0 | 2026-12-25 | 新增「界面语言」一节（中英文双语、语言切换即时重注册、locales 生成流程）；「正式登记」改为「正式安装」，区分 Desktop 界面插件安装脚本与服务器插件登记；入口文件补充 `locales/` 与 `icons/` |
 | 1.4.0 | 2026-12-28 | 新增「设置项」一节，11 个设置集中在 `gui/src/settings-schema.ts`，Desktop 设置页与 `opencode.json` 插件选项共用；新增「会话上下文」说明（`sessionContextMessages`、`sessionContextMaxChars`）；修正 Desktop 调用流程为无状态的 `/api/experimental/generate/text`，超时时长改为可配置 |
+| 1.5.0 | 2026-12-30 | 新增 `logLevel`、`logFullContent`、`resultApplyMode` 三个设置（设置页「高级」分组）；新增「调试日志与后台结果」一节（五级日志、事件表、全量正文日志与掩码规则、切换会话后后台结果的归属与应用方式）；Desktop 调用流程要点改为切换会话不中断、日志默认不含正文 |

@@ -1,7 +1,7 @@
 # 硬编码配置清单
 
-**版本**: 1.0.0
-**最后更新**: 2026-12-27
+**版本**: 1.1.0  
+**最后更新**: 2026-12-30  
 **对照提交**: `8e3fb7f`（对应 npm 包 `@sterra-mind/opencode-prompt-optimizer@1.1.0`）
 
 ## 目的
@@ -46,6 +46,11 @@
 |--------|--------|------|
 | `sessionContextMessages` | 6 | 优化请求携带当前会话最近几条消息，范围 0 到 40，0 表示关闭 |
 | `sessionContextMaxChars` | 6000 | 这些消息的总字符上限，范围 500 到 50000 |
+| `logLevel` | `warn` | Desktop 诊断日志级别（`off` / `error` / `warn` / `info` / `debug`），默认只记异常 |
+| `logFullContent` | 关闭 | 日志是否附带草稿、上下文与模型输出正文；只在 `logLevel` 为 `debug` 时生效，写入前掩码 |
+| `resultApplyMode` | `manual` | 切回发起优化的会话时如何应用后台结果：`manual` 先提示再应用，`auto` 在草稿未改动时直接写入 |
+
+后三项来自 `optimizer-reliability-and-debug` 变更：1.1.0 里这些行为没有对应的常量，而是固定的 `console.error` 输出与「切换会话即取消」的硬编码流程，现在改为可配置。
 
 ## 核对方法
 
@@ -60,3 +65,4 @@ git grep -n -E "MAX_FILE_BYTES|maxChars: 8000|includeMentions: true|120_000|\.en
 | 版本 | 日期 | 变更内容 |
 |------|------|----------|
 | 1.0.0 | 2026-12-27 | 首版：列出 1.1.0（提交 `8e3fb7f`）里写死的 11 处数值与列表、仍然保留为常量的内容、两端的不一致，以及新增的两个会话上下文设置项 |
+| 1.1.0 | 2026-12-30 | 「新增的设置项」补上 `logLevel`、`logFullContent`、`resultApplyMode`（来自 `optimizer-reliability-and-debug` 变更） |

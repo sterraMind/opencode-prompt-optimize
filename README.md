@@ -16,7 +16,9 @@ OpenCode 输入框提示词优化插件。Desktop 端通过 GUI 插件契约（`
 - 原草稿逐字保留，一次撤销可精确恢复
 - 项目上下文最小化收集（`AGENTS.md`、`README*`、顶层目录、文档目录、已授权 `@` 提及文件），字符上限与排除关键字可调
 - 结合当前会话最近的对话改写草稿，「把上面的测试也补上」这类草稿不会丢失指代对象
-- 11 个设置集中在 `gui/src/settings-schema.ts`，Desktop 设置页与 `opencode.json` 插件选项共用同一份定义
+- 14 个设置集中在 `gui/src/settings-schema.ts`，Desktop 设置页与 `opencode.json` 插件选项共用同一份定义
+- 五级诊断日志（默认 `warn`，只记事件与元数据），上下文读取失败、会话消息请求失败、模型调用失败都会留下事件，可在设置页临时调到 `debug` 排查「没有读取上下文」
+- 切换会话不中断优化：结果绑定在发起会话上，切回时提示应用（或草稿未改动时自动填入），撤销记录按会话分开
 - 复用 OpenCode 宿主已配置模型，不读取或保存密钥；支持自定义优化模型
 - 界面中英文双语（跟随 Desktop 界面语言，`gui/locales/en.json` 与 `gui/locales/zh.json`）
 
@@ -42,7 +44,7 @@ openspec/     OpenSpec 变更管理与规格
 ## 开发
 
 ```bash
-pnpm test               # 运行单元测试（node --test，210 个用例）
+pnpm test               # 运行单元测试（node --test，260 个用例）
 pnpm run typecheck      # TypeScript 类型检查
 pnpm run build          # 用 esbuild 打包 gui/init.ts 生成 gui/init.js
 node scripts/gen-locales.mjs   # 由 gui/src/i18n.ts 重新生成 gui/locales/*.json

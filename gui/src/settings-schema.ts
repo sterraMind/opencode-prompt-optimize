@@ -16,14 +16,25 @@ export type SettingLabel =
   | "number"
   | "string-list"
   | "model-mode"
-  | "model";
+  | "model"
+  | "choice";
 
 /** Settings page group id. */
 export type SettingGroup =
   | "model"
   | "projectContext"
   | "sessionContext"
-  | "request";
+  | "request"
+  | "advanced";
+
+/** Log levels accepted by the `logLevel` setting, most to least severe. */
+export const LOG_LEVELS = ["off", "error", "warn", "info", "debug"] as const;
+
+/** How a finished background optimization is applied when returning. */
+export const RESULT_APPLY_MODES = ["manual", "auto"] as const;
+
+export type LogLevelSetting = (typeof LOG_LEVELS)[number];
+export type ResultApplyModeSetting = (typeof RESULT_APPLY_MODES)[number];
 
 /** One user setting. */
 export interface SettingDefinition {
@@ -38,6 +49,8 @@ export interface SettingDefinition {
   step?: number;
   /** Plugin option name in `opencode.json` (defaults to `key`). */
   optionKey?: string;
+  /** Allowed values for `choice` settings. */
+  choices?: readonly string[];
   /** I18n keys for the row title and description. */
   titleKey: string;
   descriptionKey: string;
@@ -58,6 +71,9 @@ export interface PluginSettings {
   sessionContextMessages: number;
   sessionContextMaxChars: number;
   requestTimeoutSeconds: number;
+  logLevel: LogLevelSetting;
+  logFullContent: boolean;
+  resultApplyMode: ResultApplyModeSetting;
 }
 
 /** All user settings in page order. */
@@ -178,6 +194,35 @@ export const SETTINGS_SCHEMA: SettingDefinition[] = [
     titleKey: "settings.requestTimeoutSeconds.title",
     descriptionKey: "settings.requestTimeoutSeconds.description",
   },
+  {
+    key: "logLevel",
+    group: "advanced",
+    label: "choice",
+    default: "warn",
+    choices: LOG_LEVELS,
+    optionKey: "logLevel",
+    titleKey: "settings.logLevel.title",
+    descriptionKey: "settings.logLevel.description",
+  },
+  {
+    key: "logFullContent",
+    group: "advanced",
+    label: "boolean",
+    default: false,
+    optionKey: "logFullContent",
+    titleKey: "settings.logFullContent.title",
+    descriptionKey: "settings.logFullContent.description",
+  },
+  {
+    key: "resultApplyMode",
+    group: "advanced",
+    label: "choice",
+    default: "manual",
+    choices: RESULT_APPLY_MODES,
+    optionKey: "resultApplyMode",
+    titleKey: "settings.resultApplyMode.title",
+    descriptionKey: "settings.resultApplyMode.description",
+  },
 ];
 
 /** Default settings derived from the schema. */
@@ -255,6 +300,10 @@ function coerceSetting(def: SettingDefinition, value: unknown): unknown {
     case "string-list":
       if (typeof value === "string" || Array.isArray(value)) return parseStringList(value);
       return undefined;
+    case "choice": {
+      const choices = def.choices ?? [];
+      return typeof value === "string" && choices.includes(value) ? value : undefined;
+    }
   }
 }
 

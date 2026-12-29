@@ -35,6 +35,9 @@ describe("settings-schema", () => {
         sessionContextMessages: 6,
         sessionContextMaxChars: 6000,
         requestTimeoutSeconds: 120,
+        logLevel: "warn",
+        logFullContent: false,
+        resultApplyMode: "manual",
       });
     });
 
@@ -82,9 +85,15 @@ describe("settings-schema", () => {
       assert.equal(byKey.get("customModel")?.id, "prompt-optimizer.custom-model");
     });
 
-    it("groups the settings into model, project context, session context and request", () => {
+    it("groups the settings into model, project context, session context, request and advanced", () => {
       const groups = [...new Set(SETTINGS_SCHEMA.map((def) => def.group))];
-      assert.deepEqual(groups, ["model", "projectContext", "sessionContext", "request"]);
+      assert.deepEqual(groups, [
+        "model",
+        "projectContext",
+        "sessionContext",
+        "request",
+        "advanced",
+      ]);
     });
   });
 
@@ -186,6 +195,37 @@ describe("settings-schema", () => {
 
     it("treats unknown model modes as composer", () => {
       assert.equal(resolveSettings({ modelMode: "weird" }, undefined).modelMode, "composer");
+    });
+
+    it("falls back to defaults when older stored settings lack the new fields", () => {
+      const settings = resolveSettings(undefined, {
+        modelMode: "composer",
+        contextMaxChars: 9000,
+        // logLevel / logFullContent / resultApplyMode absent (pre-1.2 storage)
+      });
+      assert.equal(settings.logLevel, "warn");
+      assert.equal(settings.logFullContent, false);
+      assert.equal(settings.resultApplyMode, "manual");
+      assert.equal(settings.contextMaxChars, 9000);
+    });
+
+    it("corrects invalid logLevel and resultApplyMode values to the default", () => {
+      const settings = resolveSettings(
+        { logLevel: "verbose", resultApplyMode: "instant" },
+        { logLevel: 42, resultApplyMode: true },
+      );
+      assert.equal(settings.logLevel, "warn");
+      assert.equal(settings.resultApplyMode, "manual");
+    });
+
+    it("accepts valid logLevel and resultApplyMode values", () => {
+      const settings = resolveSettings(
+        { logLevel: "debug", resultApplyMode: "auto", logFullContent: true },
+        undefined,
+      );
+      assert.equal(settings.logLevel, "debug");
+      assert.equal(settings.resultApplyMode, "auto");
+      assert.equal(settings.logFullContent, true);
     });
 
     it("tolerates non-object stored values", () => {

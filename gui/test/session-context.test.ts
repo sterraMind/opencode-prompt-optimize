@@ -1,5 +1,6 @@
 import { describe, it } from "node:test";
 import { strict as assert } from "node:assert";
+import type { OptimizerLogger } from "../src/debug-log.ts";
 import {
   collectSessionContext,
   formatSessionContext,
@@ -242,6 +243,52 @@ describe("session-context", () => {
       assert.equal(await collectSessionContext(failing, "s1", DEFAULT_SETTINGS), "");
       assert.equal(await collectSessionContext(throwing, "s1", DEFAULT_SETTINGS), "");
       assert.equal(await collectSessionContext(nonOkStatus, "s1", DEFAULT_SETTINGS), "");
+    });
+
+    it("records request failures as warnings with status and error", async () => {
+      const events: Array<{ level: string; event: string; meta?: Record<string, unknown> }> = [];
+      const log: OptimizerLogger = {
+        error: (event, meta) => void events.push({ level: "error", event, meta }),
+        warn: (event, meta) => void events.push({ level: "warn", event, meta }),
+        info: () => {},
+        debug: () => {},
+        entries: () => [],
+      };
+      const failing: SessionServerService = {
+        RequestAsync: async () => ({ ok: false, status: 500, text: "boom", error: "internal" }),
+      };
+      const throwing: SessionServerService = {
+        RequestAsync: async () => {
+          throw new Error("network down");
+        },
+      };
+      assert.equal(await collectSessionContext(failing, "s1", DEFAULT_SETTINGS, log), "");
+      assert.equal(await collectSessionContext(throwing, "s1", DEFAULT_SETTINGS, log), "");
+
+      const warnings = events.filter((e) => e.event === "session.messagesFailed");
+      assert.equal(warnings.length, 2);
+      assert.ok(warnings.every((e) => e.level === "warn"));
+      assert.equal(warnings[0].meta?.status, 500);
+      assert.equal(warnings[0].meta?.ok, false);
+      assert.equal(warnings[0].meta?.error, "internal");
+      assert.match(String(warnings[1].meta?.error), /network down/);
+    });
+
+    it("records a debug event with the collected message counts", async () => {
+      const events: Array<{ level: string; event: string; meta?: Record<string, unknown> }> = [];
+      const log: OptimizerLogger = {
+        error: () => {},
+        warn: () => {},
+        info: () => {},
+        debug: (event, meta) => void events.push({ level: "debug", event, meta }),
+        entries: () => [],
+      };
+      await collectSessionContext(recordingServer(STORED_MESSAGES).server, "s1", DEFAULT_SETTINGS, log);
+      const collected = events.find((e) => e.event === "session.collected");
+      assert.ok(collected !== undefined);
+      assert.equal(collected.meta?.sessionId, "s1");
+      assert.equal(collected.meta?.messages, 2);
+      assert.equal(collected.meta?.used, 2);
     });
   });
 

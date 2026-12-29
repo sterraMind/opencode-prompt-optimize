@@ -21,6 +21,7 @@ import {
   type ModelCatalogService,
 } from "../src/model-adapter.ts";
 import { DEFAULT_MODEL_CONFIG } from "../src/model-config.ts";
+import type { OptimizerLogger } from "../src/debug-log.ts";
 import type { ModelEntry } from "../src/types.ts";
 
 const CATALOG: ModelEntry[] = [
@@ -256,6 +257,67 @@ describe("ModelAdapter call errors", () => {
     const result = await adapter.optimize("draft");
     assert.equal(result.ok, false);
     assert.match(result.error ?? "", /empty response/i);
+  });
+
+  test("request failures are logged as errors with code, message and timeout flag", async () => {
+    const events: Array<{ level: string; event: string; meta?: Record<string, unknown> }> = [];
+    const log: OptimizerLogger = {
+      error: (event, meta) => void events.push({ level: "error", event, meta }),
+      warn: (event, meta) => void events.push({ level: "warn", event, meta }),
+      info: () => {},
+      debug: () => {},
+      entries: () => [],
+    };
+    const timeout = new Error("Model request timed out after 120s");
+    timeout.name = "HostCompletionTimeoutError";
+    let attempt = 0;
+    const adapter = adapterWith(CATALOG, async () => {
+      attempt += 1;
+      if (attempt === 1) throw new Error("boom");
+      if (attempt === 2) throw timeout;
+      throw new ModelUnavailableError("openai", "gpt-4");
+    });
+    adapter.setLogger(log);
+    adapter.setComposerModel({ providerId: "openai", modelId: "gpt-4" });
+
+    const failed = await adapter.optimize("draft");
+    const timedOut = await adapter.optimize("draft");
+    const unavailable = await adapter.optimize("draft");
+
+    // The error return path is unchanged...
+    assert.equal(failed.ok, false);
+    assert.equal(failed.error, "Model call failed: boom");
+    assert.equal(timedOut.ok, false);
+    assert.equal(unavailable.ok, false);
+
+    // ...and every failure is recorded without the draft or model text.
+    const errors = events.filter((e) => e.event === "model.requestFailed");
+    assert.equal(errors.length, 3);
+    assert.ok(errors.every((e) => e.level === "error"));
+    assert.equal(errors[0].meta?.error, "Model call failed: boom");
+    assert.equal(errors[0].meta?.timeout, false);
+    assert.equal(errors[1].meta?.timeout, true);
+    assert.equal(errors[2].meta?.code, "model-unavailable");
+    for (const entry of errors) {
+      assert.ok(!JSON.stringify(entry).includes("draft"), "logs must not contain the draft");
+    }
+  });
+
+  test("successful calls are not logged as errors", async () => {
+    const events: string[] = [];
+    const log: OptimizerLogger = {
+      error: (event) => void events.push(event),
+      warn: () => {},
+      info: () => {},
+      debug: () => {},
+      entries: () => [],
+    };
+    const adapter = adapterWith(CATALOG, async () => "optimized");
+    adapter.setLogger(log);
+    adapter.setComposerModel({ providerId: "openai", modelId: "gpt-4" });
+    const result = await adapter.optimize("draft");
+    assert.equal(result.ok, true);
+    assert.deepEqual(events, []);
   });
 
   test("forwards requestTimeoutMs to the completion request", async () => {

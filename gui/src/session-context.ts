@@ -10,6 +10,7 @@
  */
 
 import type { PluginSettings } from "./settings-schema.ts";
+import type { OptimizerLogger } from "./debug-log.ts";
 
 /** One normalized conversation turn. */
 export interface SessionMessage {
@@ -138,15 +139,18 @@ export function formatSessionContext(messages: SessionMessage[]): string {
 
 /**
  * Desktop read path: fetch the stored messages of a session and render them
- * inside the settings' limits. Any failure yields an empty string.
+ * inside the settings' limits. Any failure yields an empty string; the
+ * failure is recorded in `log` when provided so it is never silent.
  */
 export async function collectSessionContext(
   server: SessionServerService | undefined,
   sessionId: string | null | undefined,
   settings: Pick<PluginSettings, "sessionContextMessages" | "sessionContextMaxChars">,
+  log?: OptimizerLogger,
 ): Promise<string> {
   if (settings.sessionContextMessages <= 0) return "";
   if (server === undefined || sessionId === null || sessionId === undefined || sessionId === "") {
+    log?.debug("session.noServer", { hasSessionId: sessionId !== null && sessionId !== undefined });
     return "";
   }
   try {
@@ -160,15 +164,28 @@ export async function collectSessionContext(
       undefined,
       undefined,
     );
-    if (!response.ok || response.status < 200 || response.status >= 300) return "";
+    if (!response.ok || response.status < 200 || response.status >= 300) {
+      log?.warn("session.messagesFailed", {
+        sessionId,
+        status: response.status,
+        ok: response.ok,
+        error: response.error,
+      });
+      return "";
+    }
     const messages = normalizeSessionMessages(extractMessageList(response.json));
     const recent = selectRecentMessages(
       messages,
       settings.sessionContextMessages,
       settings.sessionContextMaxChars,
     );
+    log?.debug("session.collected", { sessionId, messages: messages.length, used: recent.length });
     return formatSessionContext(recent);
-  } catch {
+  } catch (err) {
+    log?.warn("session.messagesFailed", {
+      sessionId,
+      error: err instanceof Error ? err.message : String(err),
+    });
     return "";
   }
 }

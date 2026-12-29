@@ -72,6 +72,17 @@ export const MESSAGES_EN: Record<string, string> = {
   "settings.requestTimeoutSeconds.description":
     "How long to wait for the model before giving up.",
 
+  "settings.sectionAdvanced": "Advanced",
+  "settings.logLevel.title": "Log level",
+  "settings.logLevel.description":
+    "How much diagnostic detail to record. Errors and warnings only by default; full content is never logged unless enabled below.",
+  "settings.logFullContent.title": "Log full content",
+  "settings.logFullContent.description":
+    "Include drafts, collected context and model output in debug logs. Sensitive data is masked, but enable only temporarily for troubleshooting.",
+  "settings.resultApplyMode.title": "Apply background results",
+  "settings.resultApplyMode.description":
+    "How a finished optimization is applied when you return to its session. Manual asks for confirmation; Auto fills the composer when the draft is unchanged.",
+
   "pill.idle": "Optimize Prompt",
   "pill.running": "Optimizing...",
   "pill.succeeded": "Optimized",
@@ -85,6 +96,8 @@ export const MESSAGES_EN: Record<string, string> = {
   "row.cancel.detail": "Stop the running optimization",
   "row.undo.label": "Undo",
   "row.undo.detail": "Restore the original draft",
+  "row.applyPending.label": "Apply result",
+  "row.applyPending.detail": "Insert the optimized prompt from the last background run",
 
   "command.group": "Prompt Optimizer",
   "command.optimize.title": "Optimize Prompt",
@@ -97,6 +110,11 @@ export const MESSAGES_EN: Record<string, string> = {
   "toast.failedTitle": "Optimization failed",
   "toast.emptyDraftTitle": "Nothing to optimize",
   "toast.emptyDraftDescription": "Type a draft prompt first.",
+  "toast.logFullContentTitle": "Full-content logging is on",
+  "toast.logFullContentDescription":
+    "Debug logs now include drafts and model output (secrets masked). Turn it off when you are done troubleshooting.",
+  "toast.resultReadyTitle": "Optimization result ready",
+  "toast.resultReadyDescription": "Open the prompt optimizer pill to apply it.",
 
   "error.noModels": "No models available. Configure models in OpenCode settings.",
   "error.noSelection": "No model selected. Please choose a model first.",
@@ -149,6 +167,17 @@ export const MESSAGES_ZH: Record<string, string> = {
   "settings.requestTimeoutSeconds.title": "请求超时（秒）",
   "settings.requestTimeoutSeconds.description": "等待模型响应的最长时间。",
 
+  "settings.sectionAdvanced": "高级",
+  "settings.logLevel.title": "日志级别",
+  "settings.logLevel.description":
+    "记录多少诊断信息。默认只记错误和警告；除非打开下面的开关，否则不会记录任何正文。",
+  "settings.logFullContent.title": "记录完整内容",
+  "settings.logFullContent.description":
+    "在调试日志里包含草稿、收集的上下文和模型输出。敏感内容会打码，但请只在排查问题时临时开启。",
+  "settings.resultApplyMode.title": "后台结果的应用方式",
+  "settings.resultApplyMode.description":
+    "切回发起优化的会话时如何处理已完成的结果。手动模式会等你确认；自动模式在草稿未改动时直接填入。",
+
   "pill.idle": "优化提示词",
   "pill.running": "正在优化……",
   "pill.succeeded": "已优化",
@@ -162,6 +191,8 @@ export const MESSAGES_ZH: Record<string, string> = {
   "row.cancel.detail": "停止正在进行的优化",
   "row.undo.label": "撤销",
   "row.undo.detail": "恢复原始草稿",
+  "row.applyPending.label": "应用结果",
+  "row.applyPending.detail": "把上次后台优化的结果填入输入框",
 
   "command.group": "提示词优化器",
   "command.optimize.title": "优化提示词",
@@ -174,6 +205,11 @@ export const MESSAGES_ZH: Record<string, string> = {
   "toast.failedTitle": "优化失败",
   "toast.emptyDraftTitle": "没有可优化的内容",
   "toast.emptyDraftDescription": "请先输入草稿提示词。",
+  "toast.logFullContentTitle": "已开启完整内容日志",
+  "toast.logFullContentDescription":
+    "调试日志现在会包含草稿和模型输出（敏感内容已打码）。排查完成后请关闭。",
+  "toast.resultReadyTitle": "优化结果已就绪",
+  "toast.resultReadyDescription": "打开提示词优化器按钮即可应用。",
 
   "error.noModels": "没有可用模型。请先在 OpenCode 设置里配置模型。",
   "error.noSelection": "没有选中模型。请先选择一个模型。",

@@ -206,5 +206,77 @@ describe("context-collector", () => {
       assert.ok(formatted.includes("### Top-level entries\nAGENTS.md, README.md"));
       assert.ok(formatted.includes("### Mentioned: src/main.ts\ncode"));
     });
+
+    it("records file failures in the logger and still collects the rest", async () => {
+      const workspace = makeWorkspace({
+        "C:/project/AGENTS.md": "Be concise",
+        "C:/project/src/small.ts": "ok",
+      });
+      const failing = {
+        ...workspace,
+        async ReadFileAsync(path: string) {
+          const key = path.replace(/\\/g, "/").replace(/^\/+/, "");
+          if (key === "C:/project/src/small.ts") {
+            throw new Error("disk exploded");
+          }
+          return workspace.ReadFileAsync(path);
+        },
+      };
+      const events: Array<{ level: string; event: string; meta?: Record<string, unknown> }> = [];
+      const log = {
+        error: (event: string, meta?: Record<string, unknown>) =>
+          events.push({ level: "error", event, meta }),
+        warn: (event: string, meta?: Record<string, unknown>) =>
+          events.push({ level: "warn", event, meta }),
+        info: () => {},
+        debug: (event: string, meta?: Record<string, unknown>) =>
+          events.push({ level: "debug", event, meta }),
+        entries: () => [],
+      };
+      const ctx = await collectContext(
+        "C:/project",
+        ["src/small.ts"],
+        DEFAULT_CONTEXT_CONFIG,
+        failing,
+        log,
+      );
+      // The read failure is logged with path and reason...
+      const failure = events.find((e) => e.event === "context.readFileFailed");
+      assert.ok(failure !== undefined, "read failure must be logged");
+      assert.match(String(failure.meta?.error), /disk exploded/);
+      assert.equal(failure.meta?.path, "C:/project/src/small.ts");
+      // ...and collection continues: AGENTS.md is still read.
+      assert.equal(ctx.agentsMd, "Be concise");
+      assert.equal(ctx.mentionedFiles["src/small.ts"], undefined);
+    });
+
+    it("records oversized files as debug skips", async () => {
+      const workspace = makeWorkspace({
+        "C:/project/src/big.ts": "x".repeat(100),
+      });
+      const events: Array<{ level: string; event: string; meta?: Record<string, unknown> }> = [];
+      const log = {
+        error: () => {},
+        warn: () => {},
+        info: () => {},
+        debug: (event: string, meta?: Record<string, unknown>) =>
+          events.push({ level: "debug", event, meta }),
+        entries: () => [],
+      };
+      const ctx = await collectContext(
+        "C:/project",
+        ["src/big.ts"],
+        { ...DEFAULT_CONTEXT_CONFIG, maxFileBytes: 50 },
+        workspace,
+        log,
+      );
+      const skip = events.find(
+        (e) => e.event === "context.fileSkipped" && e.meta?.reason === "tooLarge",
+      );
+      assert.ok(skip !== undefined, "oversized file must be logged");
+      assert.equal(skip.meta?.path, "C:/project/src/big.ts");
+      assert.equal(skip.meta?.maxFileBytes, 50);
+      assert.equal(ctx.mentionedFiles["src/big.ts"], undefined);
+    });
   });
 });

@@ -26,6 +26,7 @@ import {
   type ModelMode,
   type ModelRef,
 } from "./model-config.ts";
+import type { OptimizerLogger } from "./debug-log.ts";
 
 /** Read-only view of the host "Models" service. */
 export interface ModelCatalogService {
@@ -51,6 +52,8 @@ export interface CompletionService {
 export interface ModelAdapterOptions {
   catalog: ModelCatalogService;
   completion: CompletionService;
+  /** Optional debug logger; failures are recorded instead of staying silent. */
+  log?: OptimizerLogger;
 }
 
 /** Thrown when the host reports no configured models at all. */
@@ -182,6 +185,7 @@ export function describeErrorInfo(err: unknown): {
 export class ModelAdapter {
   private readonly catalog: ModelCatalogService;
   private readonly completion: CompletionService;
+  private log?: OptimizerLogger;
 
   /** Model currently selected in the composer. */
   private composerModel: ModelRef | null = null;
@@ -193,6 +197,12 @@ export class ModelAdapter {
   constructor(options: ModelAdapterOptions) {
     this.catalog = options.catalog;
     this.completion = options.completion;
+    this.log = options.log;
+  }
+
+  /** Replace the debug logger (settings can change at runtime). */
+  setLogger(log: OptimizerLogger | undefined): void {
+    this.log = log;
   }
 
   /**
@@ -297,6 +307,11 @@ export class ModelAdapter {
       return { ok: true, text };
     } catch (err) {
       const info = describeErrorInfo(err);
+      this.log?.error("model.requestFailed", {
+        code: info.code,
+        error: info.error,
+        timeout: isTimeoutError(err),
+      });
       return { ok: false, error: info.error, code: info.code, details: info.details };
     }
   }

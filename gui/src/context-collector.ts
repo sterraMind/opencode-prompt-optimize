@@ -11,6 +11,7 @@
 
 import type { ProjectContext, ContextConfig } from "./types.ts";
 import { DEFAULT_CONTEXT_CONFIG } from "./types.ts";
+import type { OptimizerLogger } from "./debug-log.ts";
 
 /** The subset of the host "Workspace" service used by this module. */
 export interface WorkspaceFs {
@@ -41,6 +42,8 @@ export function isExcluded(
  * @param mentionedFiles - File paths explicitly mentioned with @ in the draft.
  * @param config - Context configuration options.
  * @param workspace - Host Workspace service. Without it no files are read.
+ * @param log - Optional debug logger; failures are recorded instead of
+ *   being swallowed silently.
  * @returns Collected context, bounded by the configured character limit.
  */
 export async function collectContext(
@@ -48,8 +51,14 @@ export async function collectContext(
   mentionedFiles: string[] = [],
   config: ContextConfig = DEFAULT_CONTEXT_CONFIG,
   workspace?: WorkspaceFs,
+  log?: OptimizerLogger,
 ): Promise<ProjectContext> {
   if (!config.enabled || workspace === undefined) {
+    if (!config.enabled) {
+      log?.debug("context.disabled", { projectDir });
+    } else {
+      log?.warn("context.noWorkspace", { projectDir });
+    }
     return { readmes: {}, topLevelEntries: [], mentionedFiles: {} };
   }
 
@@ -67,7 +76,7 @@ export async function collectContext(
 
   // Read AGENTS.md
   const agentsPath = joinPath(projectDir, "AGENTS.md");
-  const agentsContent = await safeReadFile(workspace, agentsPath, maxFileBytes);
+  const agentsContent = await safeReadFile(workspace, agentsPath, maxFileBytes, log);
   if (agentsContent !== null && !isExcluded("AGENTS.md", keywords)) {
     context.agentsMd = agentsContent;
     totalChars += agentsContent.length;
@@ -84,15 +93,19 @@ export async function collectContext(
       if (/^README/i.test(name) && !isExcluded(name, keywords)) {
         // entry.path is relative to the workspace root and accepted directly.
         const filePath = entry.path || joinPath(projectDir, name);
-        const content = await safeReadFile(workspace, filePath, maxFileBytes);
+        const content = await safeReadFile(workspace, filePath, maxFileBytes, log);
         if (content !== null) {
           context.readmes[name] = content;
           totalChars += content.length;
         }
       }
     }
-  } catch {
-    // Directory not readable — skip silently
+  } catch (err) {
+    // Directory not readable — record and continue without it.
+    log?.warn("context.listDirFailed", {
+      projectDir,
+      error: err instanceof Error ? err.message : String(err),
+    });
   }
 
   // Read markdown files from the configured documentation directories.
@@ -109,13 +122,17 @@ export async function collectContext(
         if (totalChars >= config.maxChars) break;
         if (isExcluded(name, keywords)) continue;
         const filePath = joinPath(joinPath(projectDir, docDir), name);
-        const content = await safeReadFile(workspace, filePath, maxFileBytes);
+        const content = await safeReadFile(workspace, filePath, maxFileBytes, log);
         if (content === null) continue;
         docFiles[`${docDir}/${name}`] = content;
         totalChars += content.length;
       }
-    } catch {
-      // Directory missing or unreadable — skip.
+    } catch (err) {
+      // Directory missing or unreadable — record and continue.
+      log?.debug("context.docDirSkipped", {
+        docDir,
+        error: err instanceof Error ? err.message : String(err),
+      });
     }
   }
 
@@ -127,7 +144,7 @@ export async function collectContext(
       const targetPath = joinPath(projectDir, filePath);
       if (isExcluded(basename(targetPath), keywords)) continue;
 
-      const content = await safeReadFile(workspace, targetPath, maxFileBytes);
+      const content = await safeReadFile(workspace, targetPath, maxFileBytes, log);
       if (content !== null) {
         context.mentionedFiles[filePath] = content;
         totalChars += content.length;
@@ -175,14 +192,34 @@ async function safeReadFile(
   workspace: WorkspaceFs,
   filePath: string,
   maxFileBytes: number,
+  log?: OptimizerLogger,
 ): Promise<string | null> {
   try {
     const info = await workspace.StatAsync(filePath);
-    if (!info.exists || info.isDir) return null;
-    if (info.size > maxFileBytes) return null;
+    if (!info.exists || info.isDir) {
+      log?.debug("context.fileSkipped", { path: filePath, reason: "missing" });
+      return null;
+    }
+    if (info.size > maxFileBytes) {
+      log?.debug("context.fileSkipped", {
+        path: filePath,
+        reason: "tooLarge",
+        size: info.size,
+        maxFileBytes,
+      });
+      return null;
+    }
     const result = await workspace.ReadFileAsync(filePath);
-    return typeof result?.text === "string" ? result.text : null;
-  } catch {
+    if (typeof result?.text !== "string") {
+      log?.debug("context.fileSkipped", { path: filePath, reason: "empty" });
+      return null;
+    }
+    return result.text;
+  } catch (err) {
+    log?.warn("context.readFileFailed", {
+      path: filePath,
+      error: err instanceof Error ? err.message : String(err),
+    });
     return null;
   }
 }

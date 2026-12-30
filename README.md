@@ -4,7 +4,7 @@ OpenCode 输入框提示词优化插件。Desktop 端通过 GUI 插件契约（`
 
 ## 版本
 
-当前版本：**1.2.0-rc.1**（预发布版本，npm 标签为 `rc`；稳定版为 1.1.0，npm 标签为 `latest`。版本号遵循语义化版本 MAJOR.MINOR.PATCH）
+当前版本：**1.2.0-rc.2**（预发布版本，npm 标签为 `rc`；稳定版为 1.1.0，npm 标签为 `latest`。版本号遵循语义化版本 MAJOR.MINOR.PATCH）
 
 仓库：https://github.com/sterraMind/opencode-prompt-optimize
 
@@ -88,13 +88,13 @@ Desktop 2.6.5 及更早版本只扫描本地目录，需要额外执行 `node sc
 发布由 GitHub Actions 的 `.github/workflows/publish.yml` 完成，本机不需要 `npm login`。推送 `v` 开头的标签后，工作流依次检查标签与版本号、运行类型检查、单元测试、构建，然后用 npm 的可信发布（Trusted Publishing，OIDC）发布到 npm，并创建 GitHub Release：
 
 - 正式版（版本号不含连字符）：发布到 npm 的 `latest` 标签，GitHub Release 为正式版
-- 预发布版（如 `1.2.0-rc.1`）：发布到 npm 的 `rc` 标签，GitHub Release 标记为 pre-release
+- 预发布版（如 `1.2.0-rc.2`）：发布到 npm 的 `rc` 标签，GitHub Release 标记为 pre-release
 
 发版步骤：同时修改 `package.json` 与 `gui/plugin.toml` 的 `version` 并提交，然后打标签并推送：
 
 ```bash
-git tag v1.2.0-rc.1
-git push origin v1.2.0-rc.1
+git tag v1.2.0-rc.2
+git push origin v1.2.0-rc.2
 ```
 
 可信发布关系在 npm 上按包配置一次：`npm trust github @sterra-mind/opencode-prompt-optimizer --file publish.yml --repo sterraMind/opencode-prompt-optimize --allow-publish`，配置后只有该仓库的 `publish.yml` 能发布这个包。

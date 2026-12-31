@@ -223,7 +223,7 @@ var ModelAdapter = class {
         }
         throw new ModelUnavailableError(model.providerId, model.modelId);
       }
-      const text = await this.completion.complete(
+      const text2 = await this.completion.complete(
         {
           model,
           prompt,
@@ -233,10 +233,10 @@ var ModelAdapter = class {
         },
         options.signal
       );
-      if (typeof text !== "string" || text.trim() === "") {
+      if (typeof text2 !== "string" || text2.trim() === "") {
         throw new Error("Model returned an empty response");
       }
-      return { ok: true, text };
+      return { ok: true, text: text2 };
     } catch (err) {
       const info = describeErrorInfo(err);
       this.log?.error("model.requestFailed", {
@@ -258,11 +258,11 @@ var LEVEL_RANK = {
   debug: 4
 };
 var DEFAULT_CAPACITY = 200;
-function escapeRegExp(text) {
-  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+function escapeRegExp(text2) {
+  return text2.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
-function maskSecrets(text, keywords) {
-  let out = text;
+function maskSecrets(text2, keywords) {
+  let out = text2;
   out = out.replace(
     /(["']?[\w.-]*(?:api[_-]?key|apikey|secret|token|password|passwd|credential|auth)["']?\s*[:=]\s*)("[^"\n]*"|'[^'\n]*'|\S+)/gi,
     "$1***"
@@ -437,13 +437,13 @@ async function completeViaHostServer(options, request) {
   if (!response.ok) {
     throw new HostCompletionError(describeFailure("generate text", response));
   }
-  const text = extractGeneratedText(response.json);
-  if (text === null) {
+  const text2 = extractGeneratedText(response.json);
+  if (text2 === null) {
     throw new HostCompletionError(
       "Server did not return generated text for the optimization request"
     );
   }
-  return text;
+  return text2;
 }
 
 // gui/src/host-signals.ts
@@ -906,10 +906,10 @@ var GuiController = class {
     this.notify();
     return original;
   }
-  markSelfWrite(text) {
+  markSelfWrite(text2) {
     this.selfWriting = true;
     try {
-      this.deps.setComposerText(text);
+      this.deps.setComposerText(text2);
     } finally {
       this.selfWriting = false;
     }
@@ -1478,8 +1478,8 @@ function normalizeSessionMessages(messages) {
         }
       }
     }
-    const text = texts.join("\n").trim();
-    if (text !== "") result.push({ role, text });
+    const text2 = texts.join("\n").trim();
+    if (text2 !== "") result.push({ role, text: text2 });
   }
   return result;
 }
@@ -1640,8 +1640,24 @@ var init_default = import_plugin.default.defineWindow((ctx) => {
       )
     }
   });
+  const sameSettings = (a, b) => {
+    for (const def of SETTINGS_SCHEMA) {
+      const key = def.key;
+      const left = a[key];
+      const right = b[key];
+      if (Array.isArray(left) || Array.isArray(right)) {
+        const l = Array.isArray(left) ? left : [];
+        const r = Array.isArray(right) ? right : [];
+        if (l.length !== r.length || l.some((item, index) => item !== r[index])) return false;
+      } else if (left !== right) {
+        return false;
+      }
+    }
+    return true;
+  };
   const applySettings = (next) => {
     const wasFullContent = settings.logFullContent;
+    const changed = !sameSettings(settings, next);
     settings = next;
     logger = createLogger({
       level: settings.logLevel,
@@ -1654,8 +1670,10 @@ var init_default = import_plugin.default.defineWindow((ctx) => {
       toastInfo(t("toast.logFullContentTitle"), t("toast.logFullContentDescription"));
     }
     adapter.setConfig({ mode: next.modelMode, customModel: next.customModel });
-    refresh.Fire();
-    pill?.Refresh();
+    if (changed) {
+      refresh.Fire();
+      pill?.Refresh();
+    }
   };
   const saveSettings = (next) => {
     try {
@@ -1667,9 +1685,9 @@ var init_default = import_plugin.default.defineWindow((ctx) => {
   };
   const controller = new GuiController({
     getComposerText: () => safe(() => composer.Text()) ?? "",
-    setComposerText: (text) => {
+    setComposerText: (text2) => {
       try {
-        composer.SetText(text);
+        composer.SetText(text2);
       } catch (err) {
         console.error("[prompt-optimizer] failed to write composer text", err);
       }
@@ -1762,8 +1780,8 @@ var init_default = import_plugin.default.defineWindow((ctx) => {
       const expectedList = Array.isArray(expected) ? expected : [];
       const parsed = parseStringList(editor.Text());
       if (parsed.join("\0") === expectedList.join("\0")) continue;
-      const text = joinList(expectedList);
-      if (editor.Text() !== text) editor.SetText(text);
+      const text2 = joinList(expectedList);
+      if (editor.Text() !== text2) editor.SetText(text2);
     }
   };
   const GROUP_TITLE_KEYS = {
@@ -1775,16 +1793,75 @@ var init_default = import_plugin.default.defineWindow((ctx) => {
   };
   const rowIdOf = (def) => def.id ?? `prompt-optimizer.${def.key}`;
   const buildRow = (view, def, current, modelOptions) => {
+    const rowId = rowIdOf(def);
     const rowProps = {
-      id: rowIdOf(def),
+      id: rowId,
       title: t(def.titleKey),
       description: t(def.descriptionKey)
+    };
+    const dropdown = (opts) => {
+      const key = `${rowId}.select`;
+      const label = t(def.titleKey);
+      const currentLabel = opts.value === void 0 ? opts.placeholder : opts.items.find((item) => item.value === opts.value)?.label ?? opts.value;
+      return ui.row(
+        {
+          key,
+          role: "button",
+          label,
+          h: 24,
+          py: 4,
+          pl: 8,
+          pr: 4,
+          gap: 4,
+          radius: 4,
+          align: "center",
+          hover: opts.disabled ? void 0 : "surface-hover",
+          press: opts.disabled ? void 0 : "surface-press",
+          hoverTransition: "instant",
+          shrink: true,
+          minW: 0,
+          opacity: opts.disabled ? 0.5 : void 0,
+          menuTrigger: !opts.disabled,
+          onPress: async () => {
+            if (opts.disabled) return;
+            const menu = ctx.Menu;
+            if (menu === void 0 || menu === null) return;
+            const picked = await menu.OpenAsync({
+              anchorKey: key,
+              label,
+              align: "end",
+              minWidth: 160,
+              items: opts.items.map((item) => ({
+                id: item.value,
+                title: item.label,
+                checked: item.value === opts.value
+              }))
+            });
+            if (typeof picked === "string" && picked !== opts.value) {
+              saveSettings({ ...current, [def.key]: picked });
+            }
+          }
+        },
+        [
+          ui.text(currentLabel, {
+            size: 13,
+            weight: "medium",
+            lineHeight: 16,
+            color: opts.disabled ? "text-muted" : "text-chrome",
+            truncate: true,
+            shrink: true,
+            minW: 0
+          }),
+          ui.icon("select-chevron", { size: 16, color: "icon-weak" })
+        ]
+      );
     };
     switch (def.label) {
       case "model-mode":
         return ui.settingsRow(
           rowProps,
           ui.switch({
+            key: `${rowId}.switch`,
             checked: current.modelMode === "custom",
             onChange: view.Handler((event) => {
               saveSettings({
@@ -1797,16 +1874,11 @@ var init_default = import_plugin.default.defineWindow((ctx) => {
       case "model":
         return ui.settingsRow(
           rowProps,
-          ui.select({
+          dropdown({
             value: current.customModel === "" ? void 0 : current.customModel,
             placeholder: t("settings.chooseModel"),
-            options: modelOptions,
-            disabled: current.modelMode !== "custom",
-            onChange: view.Handler((event) => {
-              if (typeof event.value === "string") {
-                saveSettings({ ...current, customModel: event.value });
-              }
-            })
+            items: modelOptions,
+            disabled: current.modelMode !== "custom"
           })
         );
       case "boolean": {
@@ -1814,6 +1886,7 @@ var init_default = import_plugin.default.defineWindow((ctx) => {
         return ui.settingsRow(
           rowProps,
           ui.switch({
+            key: `${rowId}.switch`,
             checked: checked === true,
             onChange: view.Handler((event) => {
               saveSettings({ ...current, [def.key]: event.checked === true });
@@ -1826,41 +1899,39 @@ var init_default = import_plugin.default.defineWindow((ctx) => {
         return ui.settingsRow(
           rowProps,
           ui.slider({
+            key: `${rowId}.slider`,
+            w: 200,
             value: typeof value === "number" ? value : Number(def.default),
             min: def.min,
             max: def.max,
             step: def.step,
             showValue: true,
             // Only persist when the user releases the slider, not during a drag.
-            onChange: (event) => {
+            onChange: view.Handler((event) => {
               if (event.committed !== true) return;
               if (typeof event.numberValue !== "number") return;
               saveSettings({ ...current, [def.key]: event.numberValue });
-            }
+            })
           })
         );
       }
       case "string-list": {
         const editor = listEditors.get(def.key);
         if (editor === void 0) return ui.settingsRow(rowProps);
-        return ui.settingsRow(rowProps, ui.field({ editor }));
+        return ui.settingsRow(
+          rowProps,
+          ui.field({ key: `${rowId}.field`, editor, w: 200 })
+        );
       }
       case "choice": {
         const value = currentListValue(current, def.key);
-        const options = (def.choices ?? []).map((choice) => ({
-          value: choice,
-          label: choice
-        }));
         return ui.settingsRow(
           rowProps,
-          ui.select({
+          dropdown({
             value: typeof value === "string" ? value : void 0,
-            options,
-            onChange: view.Handler((event) => {
-              if (typeof event.value === "string") {
-                saveSettings({ ...current, [def.key]: event.value });
-              }
-            })
+            placeholder: "",
+            items: (def.choices ?? []).map((choice) => ({ value: choice, label: choice })),
+            disabled: false
           })
         );
       }

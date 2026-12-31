@@ -228,9 +228,30 @@ export default plugin.defineWindow((ctx) => {
     },
   });
 
+  /** True when two settings objects carry the same values (lists compared item by item). */
+  const sameSettings = (a: PluginSettings, b: PluginSettings): boolean => {
+    for (const def of SETTINGS_SCHEMA) {
+      const key = def.key as keyof PluginSettings;
+      const left = a[key];
+      const right = b[key];
+      if (Array.isArray(left) || Array.isArray(right)) {
+        const l = Array.isArray(left) ? left : [];
+        const r = Array.isArray(right) ? right : [];
+        if (l.length !== r.length || l.some((item, index) => item !== r[index])) return false;
+      } else if (left !== right) {
+        return false;
+      }
+    }
+    return true;
+  };
+
   /** Push the model part of the settings into the adapter. */
   const applySettings = (next: PluginSettings): void => {
     const wasFullContent = settings.logFullContent;
+    // Only redraw when something actually changed: a redraw replaces the
+    // settings page's nodes, which would close an open dropdown or end a
+    // drag in progress. Store `Changed` can deliver the same value twice.
+    const changed = !sameSettings(settings, next);
     settings = next;
     logger = createLogger({
       level: settings.logLevel,
@@ -244,8 +265,10 @@ export default plugin.defineWindow((ctx) => {
       toastInfo(t("toast.logFullContentTitle"), t("toast.logFullContentDescription"));
     }
     adapter.setConfig({ mode: next.modelMode, customModel: next.customModel });
-    refresh.Fire();
-    pill?.Refresh();
+    if (changed) {
+      refresh.Fire();
+      pill?.Refresh();
+    }
   };
 
   /** Persist a new settings object from the settings page. */
@@ -429,16 +452,90 @@ export default plugin.defineWindow((ctx) => {
     current: PluginSettings,
     modelOptions: Array<{ value: string; label: string }>,
   ): UiNode => {
+    const rowId = rowIdOf(def);
     const rowProps = {
-      id: rowIdOf(def),
+      id: rowId,
       title: t(def.titleKey),
       description: t(def.descriptionKey),
     };
+
+    // Every interactive node gets a stable `key`: the contract makes a key the
+    // identity that survives re-renders and the anchor for popovers and menus.
+    // Official Desktop plugins (packages/desktop/plugins/browser/settings.js)
+    // build settings-row dropdowns as a `menuTrigger` row plus `Menu.OpenAsync`
+    // anchored on that key, and size sliders explicitly.
+    const dropdown = (opts: {
+      value: string | undefined;
+      items: Array<{ value: string; label: string }>;
+      disabled: boolean;
+      placeholder: string;
+    }): UiNode => {
+      const key = `${rowId}.select`;
+      const label = t(def.titleKey);
+      const currentLabel =
+        opts.value === undefined
+          ? opts.placeholder
+          : (opts.items.find((item) => item.value === opts.value)?.label ?? opts.value);
+      return ui.row(
+        {
+          key,
+          role: "button",
+          label,
+          h: 24,
+          py: 4,
+          pl: 8,
+          pr: 4,
+          gap: 4,
+          radius: 4,
+          align: "center",
+          hover: opts.disabled ? undefined : "surface-hover",
+          press: opts.disabled ? undefined : "surface-press",
+          hoverTransition: "instant",
+          shrink: true,
+          minW: 0,
+          opacity: opts.disabled ? 0.5 : undefined,
+          menuTrigger: !opts.disabled,
+          onPress: async () => {
+            if (opts.disabled) return;
+            const menu = ctx.Menu;
+            if (menu === undefined || menu === null) return;
+            const picked = await menu.OpenAsync({
+              anchorKey: key,
+              label,
+              align: "end",
+              minWidth: 160,
+              items: opts.items.map((item) => ({
+                id: item.value,
+                title: item.label,
+                checked: item.value === opts.value,
+              })),
+            });
+            if (typeof picked === "string" && picked !== opts.value) {
+              saveSettings({ ...current, [def.key]: picked });
+            }
+          },
+        },
+        [
+          ui.text(currentLabel, {
+            size: 13,
+            weight: "medium",
+            lineHeight: 16,
+            color: opts.disabled ? "text-muted" : "text-chrome",
+            truncate: true,
+            shrink: true,
+            minW: 0,
+          }),
+          ui.icon("select-chevron", { size: 16, color: "icon-weak" }),
+        ],
+      );
+    };
+
     switch (def.label) {
       case "model-mode":
         return ui.settingsRow(
           rowProps,
           ui.switch({
+            key: `${rowId}.switch`,
             checked: current.modelMode === "custom",
             onChange: view.Handler((event) => {
               saveSettings({
@@ -451,16 +548,11 @@ export default plugin.defineWindow((ctx) => {
       case "model":
         return ui.settingsRow(
           rowProps,
-          ui.select({
+          dropdown({
             value: current.customModel === "" ? undefined : current.customModel,
             placeholder: t("settings.chooseModel"),
-            options: modelOptions,
+            items: modelOptions,
             disabled: current.modelMode !== "custom",
-            onChange: view.Handler((event) => {
-              if (typeof event.value === "string") {
-                saveSettings({ ...current, customModel: event.value });
-              }
-            }),
           }),
         );
       case "boolean": {
@@ -468,6 +560,7 @@ export default plugin.defineWindow((ctx) => {
         return ui.settingsRow(
           rowProps,
           ui.switch({
+            key: `${rowId}.switch`,
             checked: checked === true,
             onChange: view.Handler((event) => {
               saveSettings({ ...current, [def.key]: event.checked === true });
@@ -480,41 +573,39 @@ export default plugin.defineWindow((ctx) => {
         return ui.settingsRow(
           rowProps,
           ui.slider({
+            key: `${rowId}.slider`,
+            w: 200,
             value: typeof value === "number" ? value : Number(def.default),
             min: def.min,
             max: def.max,
             step: def.step,
             showValue: true,
             // Only persist when the user releases the slider, not during a drag.
-            onChange: (event) => {
+            onChange: view.Handler((event) => {
               if (event.committed !== true) return;
               if (typeof event.numberValue !== "number") return;
               saveSettings({ ...current, [def.key]: event.numberValue });
-            },
+            }),
           }),
         );
       }
       case "string-list": {
         const editor = listEditors.get(def.key);
         if (editor === undefined) return ui.settingsRow(rowProps);
-        return ui.settingsRow(rowProps, ui.field({ editor }));
+        return ui.settingsRow(
+          rowProps,
+          ui.field({ key: `${rowId}.field`, editor, w: 200 }),
+        );
       }
       case "choice": {
         const value = currentListValue(current, def.key);
-        const options = (def.choices ?? []).map((choice) => ({
-          value: choice,
-          label: choice,
-        }));
         return ui.settingsRow(
           rowProps,
-          ui.select({
+          dropdown({
             value: typeof value === "string" ? value : undefined,
-            options,
-            onChange: view.Handler((event) => {
-              if (typeof event.value === "string") {
-                saveSettings({ ...current, [def.key]: event.value });
-              }
-            }),
+            placeholder: "",
+            items: (def.choices ?? []).map((choice) => ({ value: choice, label: choice })),
+            disabled: false,
           }),
         );
       }

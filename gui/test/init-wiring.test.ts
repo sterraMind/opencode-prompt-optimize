@@ -172,7 +172,9 @@ describe("init.ts signal wiring (source inspection)", () => {
   it("registers a settings page for the model configuration", () => {
     assert.match(initSource, /ctx\.AddSettingsPage\(\{/);
     assert.match(initSource, /ui\.switch\(/);
-    assert.match(initSource, /ui\.select\(/);
+    assert.match(initSource, /menuTrigger: !opts\.disabled/);
+    assert.match(initSource, /OpenAsync\(\{\s*anchorKey: key/);
+    assert.match(initSource, /const key = `\$\{rowId\}\.select`/);
     assert.match(initSource, /ui\.settingsList\(/);
     assert.match(initSource, /ui\.settingsRow\(/);
   });
@@ -218,6 +220,14 @@ describe("built gui/init.js (schema-driven settings and session context)", () =>
     assert.match(bundle, /ui\.slider\(/);
     assert.match(bundle, /ui\.field\(/);
     assert.match(bundle, /ui\.settingsList\(/);
+    // Every interactive control carries a stable key (re-render identity and
+    // the anchor for popovers and menus) and an explicit width where needed.
+    assert.match(bundle, /key: `\$\{rowId\}\.switch`/);
+    assert.match(bundle, /key: `\$\{rowId\}\.slider`,\s*w: 200/);
+    assert.match(bundle, /key: `\$\{rowId\}\.field`,\s*editor,\s*w: 200/);
+    assert.match(bundle, /ui\.icon\("select-chevron"/);
+    // The page is not rebuilt when a store update carries the same values.
+    assert.match(bundle, /const changed = !sameSettings\(settings, next\)/);
   });
 
   it("keeps the two pre-existing settings row ids", () => {
@@ -250,7 +260,9 @@ describe("init.ts reliability wiring (optimizer-reliability-and-debug)", () => {
 
   it("renders choice settings as a select and adds the advanced group", () => {
     assert.match(initSource, /case "choice":/);
-    assert.match(initSource, /ui\.select\(/);
+    assert.match(initSource, /menuTrigger: !opts\.disabled/);
+    assert.match(initSource, /OpenAsync\(\{\s*anchorKey: key/);
+    assert.match(initSource, /const key = `\$\{rowId\}\.select`/);
     assert.match(initSource, /advanced: "settings\.sectionAdvanced"/);
   });
 
@@ -313,7 +325,9 @@ describe("built gui/init.js (debug logging and background results)", () => {
 
   it("renders the choice control for the log-level and apply-mode settings", () => {
     assert.match(bundle, /case "choice":/);
-    assert.match(bundle, /ui\.select\(/);
+    assert.match(bundle, /menuTrigger: !opts\.disabled/);
+    assert.match(bundle, /OpenAsync\(\{\s*anchorKey: key/);
+    assert.match(bundle, /const key = `\$\{rowId\}\.select`/);
     assert.match(bundle, /settings\.sectionAdvanced/);
   });
 

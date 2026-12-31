@@ -158,12 +158,42 @@ declare module "@opencode/plugin" {
     CreateSignal<TArgs extends unknown[] = []>(): ScriptSignal<TArgs>;
     /** Create a text editor for a settings field; matched by creation order. */
     CreateEditor(initial?: string): Editor;
+    /** The app's own menus (window half). Absent on older hosts. */
+    readonly Menu?: MenuService;
     /** Resolve a host service by name, e.g. "Composer", "Models", "Server". */
     GetService<T = unknown>(name: string): T | undefined;
     /** Plugin options from the manifest / host configuration. */
     readonly options: Record<string, unknown>;
     /** Contract version of the running host. */
     readonly contract: string;
+  }
+
+  /** One entry of a host menu (contract 1.22 `MenuEntry`). */
+  export interface MenuEntry {
+    kind?: "item" | "group" | "separator";
+    id?: string;
+    title?: string;
+    enabled?: boolean;
+    checked?: boolean;
+    children?: MenuEntry[];
+  }
+
+  /** Where a menu opens: beside the element with `anchorKey`, or at a point. */
+  export interface MenuOpenSpec {
+    anchorKey?: string;
+    x?: number;
+    y?: number;
+    items: MenuEntry[];
+    label?: string;
+    side?: string;
+    align?: string;
+    minWidth?: number;
+    width?: number;
+  }
+
+  export interface MenuService {
+    /** Resolves with the picked item's id, or null/undefined when dismissed. */
+    OpenAsync(spec: MenuOpenSpec): Promise<string | null | undefined>;
   }
 
   /** Text editor bound to a `ui.field` (contract 1.22). */
@@ -247,6 +277,7 @@ declare module "@opencode/ui" {
     content: string | number,
     props?: Record<string, unknown>,
   ): UiNode;
+  export function icon(name: string, props?: Record<string, unknown>): UiNode;
   export function col(
     props: Record<string, unknown>,
     children?: UiNode[],

@@ -18,6 +18,7 @@ import plugin from "@opencode/plugin";
 import type {
   Contribution,
   Editor,
+  MenuService,
   ScriptSignal,
   StoreService,
   StoreValue,
@@ -497,7 +498,10 @@ export default plugin.defineWindow((ctx) => {
           menuTrigger: !opts.disabled,
           onPress: async () => {
             if (opts.disabled) return;
-            const menu = ctx.Menu;
+            // The menu service is reached through GetService, like the official
+            // Desktop plugins do (`ctx.GetService("Menu")`); it is not a direct
+            // member of the window context.
+            const menu = safe(() => ctx.GetService<MenuService>("Menu"));
             if (menu === undefined || menu === null) return;
             const picked = await menu.OpenAsync({
               anchorKey: key,

@@ -1824,7 +1824,7 @@ var init_default = import_plugin.default.defineWindow((ctx) => {
           menuTrigger: !opts.disabled,
           onPress: async () => {
             if (opts.disabled) return;
-            const menu = ctx.Menu;
+            const menu = safe(() => ctx.GetService("Menu"));
             if (menu === void 0 || menu === null) return;
             const picked = await menu.OpenAsync({
               anchorKey: key,

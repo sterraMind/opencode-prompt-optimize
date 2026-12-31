@@ -158,9 +158,7 @@ declare module "@opencode/plugin" {
     CreateSignal<TArgs extends unknown[] = []>(): ScriptSignal<TArgs>;
     /** Create a text editor for a settings field; matched by creation order. */
     CreateEditor(initial?: string): Editor;
-    /** The app's own menus (window half). Absent on older hosts. */
-    readonly Menu?: MenuService;
-    /** Resolve a host service by name, e.g. "Composer", "Models", "Server". */
+    /** Resolve a host service by name, e.g. "Composer", "Models", "Server", "Menu". */
     GetService<T = unknown>(name: string): T | undefined;
     /** Plugin options from the manifest / host configuration. */
     readonly options: Record<string, unknown>;

@@ -173,6 +173,7 @@ describe("init.ts signal wiring (source inspection)", () => {
     assert.match(initSource, /ctx\.AddSettingsPage\(\{/);
     assert.match(initSource, /ui\.switch\(/);
     assert.match(initSource, /menuTrigger: !opts\.disabled/);
+    assert.match(initSource, /GetService<MenuService>\("Menu"\)/);
     assert.match(initSource, /OpenAsync\(\{\s*anchorKey: key/);
     assert.match(initSource, /const key = `\$\{rowId\}\.select`/);
     assert.match(initSource, /ui\.settingsList\(/);
@@ -261,6 +262,7 @@ describe("init.ts reliability wiring (optimizer-reliability-and-debug)", () => {
   it("renders choice settings as a select and adds the advanced group", () => {
     assert.match(initSource, /case "choice":/);
     assert.match(initSource, /menuTrigger: !opts\.disabled/);
+    assert.match(initSource, /GetService<MenuService>\("Menu"\)/);
     assert.match(initSource, /OpenAsync\(\{\s*anchorKey: key/);
     assert.match(initSource, /const key = `\$\{rowId\}\.select`/);
     assert.match(initSource, /advanced: "settings\.sectionAdvanced"/);
@@ -326,6 +328,7 @@ describe("built gui/init.js (debug logging and background results)", () => {
   it("renders the choice control for the log-level and apply-mode settings", () => {
     assert.match(bundle, /case "choice":/);
     assert.match(bundle, /menuTrigger: !opts\.disabled/);
+    assert.match(bundle, /GetService\("Menu"\)/);
     assert.match(bundle, /OpenAsync\(\{\s*anchorKey: key/);
     assert.match(bundle, /const key = `\$\{rowId\}\.select`/);
     assert.match(bundle, /settings\.sectionAdvanced/);

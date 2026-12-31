@@ -1,7 +1,7 @@
 # 安装指南
 
-**版本**: 1.0.10  
-**最后更新**: 2026-12-30
+**版本**: 1.0.11  
+**最后更新**: 2026-12-31
 
 ## 概述
 
@@ -199,7 +199,7 @@ capabilities = ["server-write"]
 - 确认 `plugin.toml` 为扁平键值格式（`id`、`entry`、`capabilities` 等直接作为顶层键，不是 `[id]` 表）
 - 确认 `plugin.toml` 的 `entry` 指向 `init.js`，且 `init.js` 是由 `pnpm build` 生成的 CommonJS 文件（仅 `require("@opencode/plugin")`，不含 `require("node:...")`）；Desktop 的沙箱不提供 `node:fs` 等 Node 内置模块
 - 确认插件目录总大小低于 16 MiB、文件数低于 512 个、单文件低于 2 MiB；Desktop 的 `read_files_checked` 只跳过点目录、`node_modules` 和 `target`，会把 `node_modules` 等依赖目录一并计入并因超限拒绝加载整份插件，因此 `pnpm` 的依赖目录、`package.json`、`pnpm-lock.yaml` 等开发工具必须放在插件目录之外（本项目的插件目录仅为 `gui/`，开发依赖与测试脚本在项目根目录）
-- 查看 Desktop 日志（Help → Toggle Developer Tools → Console）
+- 查看 Desktop 日志（菜单栏「查看 → 切换开发人员工具」（英文 View → Toggle Developer Tools）打开的 Console）
 
 ### 模型不可用
 
@@ -216,7 +216,7 @@ capabilities = ["server-write"]
 
 ### 优化没有读取上下文
 
-- 在 Settings → Prompt Optimizer 的「高级」分组里把 `logLevel`（「日志级别」）临时调到 `debug`，打开 Help → Toggle Developer Tools → Console，看前缀为 `[prompt-optimizer]` 的输出
+- 在 Settings → Prompt Optimizer 的「高级」分组里把 `logLevel`（「日志级别」）临时调到 `debug`，打开 菜单栏「查看 → 切换开发人员工具」（英文 View → Toggle Developer Tools）打开的 Console，看前缀为 `[prompt-optimizer]` 的输出
 - `context.noWorkspace`（warn）表示拿不到宿主 Workspace 服务，项目上下文整段为空；`context.listDirFailed`（warn）表示列目录被拒绝；`context.fileSkipped`（debug，带 `reason`）表示单个文件被跳过
 - `session.messagesFailed`（warn，带 `status`）表示会话消息接口返回非 2xx；`session.collected`（debug）里的 `messages` 为 0 表示会话里还没有可用的对话
 - 需要看草稿、拼装后的提示词或模型输出正文时，再打开 `logFullContent`（「记录完整正文」）；密钥样式的内容会替换为 `***`，但打开时仍会弹一次提醒，排查完请关掉
@@ -248,3 +248,4 @@ capabilities = ["server-write"]
 | 1.0.8 | 2026-12-28 | 「配置」一节改为指向 `gui/src/settings-schema.ts` 的 11 个设置与 `opencode.json` 插件选项示例，不再要求编辑 `DEFAULT_CONTEXT_CONFIG` |
 | 1.0.9 | 2026-12-28 | 补充 `rc` 标签预发布版本的安装命令，说明 npm 的 `latest` 与 `rc` 两个标签 |
 | 1.0.10 | 2026-12-30 | 「配置」常用项补充 `logLevel`、`logFullContent`、`resultApplyMode`；故障排查新增「优化没有读取项目或会话上下文」（按日志事件定位、临时打开正文日志），修正过时的 `maxChars` 为 `contextMaxChars` |
+| 1.0.11 | 2026-12-31 | 修正查看 Desktop 日志的菜单路径：开发人员工具在菜单栏「查看」下，不在「帮助」下 |

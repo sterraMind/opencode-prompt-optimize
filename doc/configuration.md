@@ -1,7 +1,7 @@
 # 配置文档
 
-**版本**: 1.5.0  
-**最后更新**: 2026-12-30
+**版本**: 1.5.1  
+**最后更新**: 2026-12-31
 
 ## 概述
 
@@ -173,7 +173,7 @@ Desktop 界面（`gui/init.js`）与 Web / TUI（`gui/index.ts` 服务端插件�
 
 ### 日志分级
 
-Desktop 端有一套按级别过滤的诊断日志（`gui/src/debug-log.ts`），输出前缀为 `[prompt-optimizer]`，在 Help → Toggle Developer Tools → Console 里查看。级别沿用 syslog 的五级：`off`、`error`、`warn`、`info`、`debug`，配置到某一级就记录该级及更严重的全部事件。默认 `warn`，所以生产环境下只看到异常，不刷屏。
+Desktop 端有一套按级别过滤的诊断日志（`gui/src/debug-log.ts`），输出前缀为 `[prompt-optimizer]`，在 菜单栏「查看 → 切换开发人员工具」（英文 View → Toggle Developer Tools）打开的 Console 里查看。级别沿用 syslog 的五级：`off`、`error`、`warn`、`info`、`debug`，配置到某一级就记录该级及更严重的全部事件。默认 `warn`，所以生产环境下只看到异常，不刷屏。
 
 日志只记录事件名和元数据，例如：
 
@@ -248,7 +248,7 @@ Desktop 界面插件与服务器插件读取不同的位置，需要分别处理
 
 - 检查 `plugin.toml` 是否为扁平键值格式、`capabilities` 是否为字符串数组
 - 验证 `init.ts` 默认导出 `plugin.defineWindow(...)` 注册（不是 `init` 函数）
-- 查看 Desktop 日志（Help → Toggle Developer Tools → Console）
+- 查看 Desktop 日志（菜单栏「查看 → 切换开发人员工具」（英文 View → Toggle Developer Tools）打开的 Console）
 
 ### 模型不可用
 
@@ -279,3 +279,4 @@ Desktop 界面插件与服务器插件读取不同的位置，需要分别处理
 | 1.3.0 | 2026-12-25 | 新增「界面语言」一节（中英文双语、语言切换即时重注册、locales 生成流程）；「正式登记」改为「正式安装」，区分 Desktop 界面插件安装脚本与服务器插件登记；入口文件补充 `locales/` 与 `icons/` |
 | 1.4.0 | 2026-12-28 | 新增「设置项」一节，11 个设置集中在 `gui/src/settings-schema.ts`，Desktop 设置页与 `opencode.json` 插件选项共用；新增「会话上下文」说明（`sessionContextMessages`、`sessionContextMaxChars`）；修正 Desktop 调用流程为无状态的 `/api/experimental/generate/text`，超时时长改为可配置 |
 | 1.5.0 | 2026-12-30 | 新增 `logLevel`、`logFullContent`、`resultApplyMode` 三个设置（设置页「高级」分组）；新增「调试日志与后台结果」一节（五级日志、事件表、全量正文日志与掩码规则、切换会话后后台结果的归属与应用方式）；Desktop 调用流程要点改为切换会话不中断、日志默认不含正文 |
+| 1.5.1 | 2026-12-31 | 修正查看 Desktop 日志的菜单路径：开发人员工具在菜单栏「查看」下（英文 View → Toggle Developer Tools），不在「帮助」下 |

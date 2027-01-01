@@ -234,14 +234,19 @@ export class GuiController {
           // The host put the draft back right after the switch (route
           // re-render / draft restore). The draft is still unchanged, so in
           // auto mode the result is written again without a second undo entry.
+          if (this.pending.has(armed.sessionId)) {
+            // Armed before the host restored the draft: apply it now.
+            this.applyPendingResult();
+            return;
+          }
           this.markSelfWrite(armed.pending.text);
           this.status = "succeeded";
           this.notify();
           return;
         }
-        // Still armed while the text is our written result; any other text is
-        // a user edit and disarms it.
-        if (text !== armed.pending.text) this.autoApplied = null;
+        // Still armed while the text is our written result; an empty composer
+        // is the host mid-swap. Any other text is a user edit and disarms it.
+        if (text !== armed.pending.text && text !== "") this.autoApplied = null;
       }
     }
     if (this.status === "running") {
@@ -308,13 +313,29 @@ export class GuiController {
     // Not running: offer a parked result for the session we arrived in.
     if (this.pending.has(current)) {
       const pending = this.pending.get(current);
-      if (
-        this.getApplyMode() === "auto" &&
-        pending !== undefined &&
-        this.deps.getComposerText() === pending.op.originalText
-      ) {
-        this.applyPendingResult();
+      if (this.getApplyMode() === "auto" && pending !== undefined) {
+        // Auto mode: apply the result once the composer holds the original
+        // draft. The host may swap the draft in a later stage of the route
+        // change, so arm first and let the TextChanged handler apply when
+        // the draft settles.
         this.autoApplied = { sessionId: current, pending };
+        const text = this.deps.getComposerText();
+        if (text === pending.op.originalText) {
+          this.applyPendingResult();
+          return;
+        }
+        this.status = "idle";
+        this.lastError = null;
+        this.notify();
+        // An empty composer is the window between the route change signal and
+        // the host swapping the session's draft in: wait for the restore.
+        if (text === "") return;
+        // A different draft: ask the user before overwriting it.
+        try {
+          this.deps.onPendingResult?.(current);
+        } catch {
+          // A notification failure must never break the session flow.
+        }
         return;
       }
       this.status = "idle";

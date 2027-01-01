@@ -350,6 +350,30 @@ describe("GuiController session switching", () => {
     assert.equal(h.composer.text, "draft in A");
   });
 
+  test("auto mode waits for the host to restore the draft after the route signal", async () => {
+    const h = sessionHarness("draft in A", { applyMode: "auto" });
+    h.controller.start();
+    h.switchTo("B");
+    h.runs[0].resolve({ ok: true, text: "optimized in A" });
+    await tick();
+
+    // The route change signal arrives before the host swaps the draft in:
+    // the composer still shows session B's (empty) draft.
+    h.switchTo("A", "");
+    assert.equal(h.composer.text, "", "nothing written before the draft is back");
+    assert.equal(h.controller.hasPendingResult(), true, "the result stays parked");
+
+    // The host puts session A's draft back afterwards.
+    h.composer.text = "draft in A";
+    h.controller.onComposerTextChanged();
+
+    assert.equal(h.composer.text, "optimized in A", "auto mode applies once the draft is back");
+    assert.equal(h.controller.getStatus(), "succeeded");
+    assert.equal(h.controller.hasPendingResult(), false);
+    assert.equal(h.controller.canUndo(), true);
+    assert.equal(h.controller.undo(), "draft in A");
+  });
+
   test("auto mode stops re-applying once the user edits the result", async () => {
     const h = sessionHarness("draft in A", { applyMode: "auto" });
     h.controller.start();

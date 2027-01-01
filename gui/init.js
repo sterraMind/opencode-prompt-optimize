@@ -837,12 +837,16 @@ var GuiController = class {
       } else {
         const text2 = this.deps.getComposerText();
         if (text2 === armed.pending.op.originalText) {
+          if (this.pending.has(armed.sessionId)) {
+            this.applyPendingResult();
+            return;
+          }
           this.markSelfWrite(armed.pending.text);
           this.status = "succeeded";
           this.notify();
           return;
         }
-        if (text2 !== armed.pending.text) this.autoApplied = null;
+        if (text2 !== armed.pending.text && text2 !== "") this.autoApplied = null;
       }
     }
     if (this.status === "running") {
@@ -899,9 +903,21 @@ var GuiController = class {
     }
     if (this.pending.has(current)) {
       const pending = this.pending.get(current);
-      if (this.getApplyMode() === "auto" && pending !== void 0 && this.deps.getComposerText() === pending.op.originalText) {
-        this.applyPendingResult();
+      if (this.getApplyMode() === "auto" && pending !== void 0) {
         this.autoApplied = { sessionId: current, pending };
+        const text2 = this.deps.getComposerText();
+        if (text2 === pending.op.originalText) {
+          this.applyPendingResult();
+          return;
+        }
+        this.status = "idle";
+        this.lastError = null;
+        this.notify();
+        if (text2 === "") return;
+        try {
+          this.deps.onPendingResult?.(current);
+        } catch {
+        }
         return;
       }
       this.status = "idle";

@@ -1548,8 +1548,33 @@ function formatSessionContext(messages) {
 
 ${lines.join("\n\n")}`;
 }
-async function collectSessionContext(server, sessionId, settings, log) {
+async function collectSessionContext(server, sessionId, settings, log, timeline) {
   if (settings.sessionContextMessages <= 0) return "";
+  if (timeline !== void 0) {
+    try {
+      const turns = timeline.Turns(sessionId ?? void 0);
+      const messages = normalizeTimelineTurns(turns);
+      if (messages.length > 0) {
+        const recent = selectRecentMessages(
+          messages,
+          settings.sessionContextMessages,
+          settings.sessionContextMaxChars
+        );
+        log?.debug("session.collectedFromTimeline", {
+          sessionId: sessionId ?? null,
+          turns: messages.length,
+          used: recent.length
+        });
+        return formatSessionContext(recent);
+      }
+      log?.debug("session.timelineEmpty", { sessionId: sessionId ?? null });
+    } catch (err) {
+      log?.warn("session.timelineFailed", {
+        sessionId: sessionId ?? null,
+        error: err instanceof Error ? err.message : String(err)
+      });
+    }
+  }
   if (server === void 0 || sessionId === null || sessionId === void 0 || sessionId === "") {
     log?.debug("session.noServer", { hasSessionId: sessionId !== null && sessionId !== void 0 });
     return "";
@@ -1587,6 +1612,20 @@ async function collectSessionContext(server, sessionId, settings, log) {
     return "";
   }
 }
+function normalizeTimelineTurns(turns) {
+  if (!Array.isArray(turns)) return [];
+  const result = [];
+  for (const turn of turns) {
+    const record = asRecord2(turn);
+    if (record === null) continue;
+    const role = record.role;
+    const text2 = record.text;
+    if ((role === "user" || role === "assistant") && typeof text2 === "string" && text2.trim() !== "") {
+      result.push({ role, text: text2 });
+    }
+  }
+  return result;
+}
 function extractMessageList(json) {
   if (Array.isArray(json)) return json;
   const record = asRecord2(json);
@@ -1619,6 +1658,7 @@ var init_default = import_plugin.default.defineWindow((ctx) => {
   const models = ctx.GetService("Models");
   const sessions = ctx.GetService("Sessions");
   const server = ctx.GetService("Server");
+  const timeline = ctx.GetService("Timeline");
   const workspace = ctx.GetService("Workspace");
   const store = ctx.GetService("Store");
   if (composer === void 0) {
@@ -1756,7 +1796,7 @@ var init_default = import_plugin.default.defineWindow((ctx) => {
       const context = dir !== void 0 ? await collectContext(dir, mentions, contextConfigFrom(settings), workspace, logger) : void 0;
       const contextBlock = context !== void 0 ? formatContext(context) : "";
       const sessionId = safe(() => sessions?.Routed()?.id) ?? null;
-      const sessionBlock = await collectSessionContext(server, sessionId, settings, logger);
+      const sessionBlock = await collectSessionContext(server, sessionId, settings, logger, timeline);
       const request = buildOptimizationRequest(draft, contextBlock, sessionBlock);
       logger.debug("prompt.assembled", {
         contextChars: contextBlock.length,

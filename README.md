@@ -4,7 +4,7 @@ OpenCode 输入框提示词优化插件。Desktop 端通过 GUI 插件契约（`
 
 ## 版本
 
-当前版本：**1.2.1**（npm 标签为 `latest`。版本号遵循语义化版本 MAJOR.MINOR.PATCH）
+当前版本：**1.2.2**（npm 标签为 `latest`。版本号遵循语义化版本 MAJOR.MINOR.PATCH）
 
 仓库：https://github.com/sterraMind/opencode-prompt-optimize
 

@@ -711,6 +711,13 @@ var GuiController = class {
     __publicField(this, "originSessionId", null);
     /** True while a running operation belongs to a session the user left. */
     __publicField(this, "backgrounded", false);
+    /**
+     * A parked result that "auto" mode wrote into the composer. Kept armed so
+     * a host re-render that restores the draft text right after the switch can
+     * be overwritten again; cleared as soon as the user edits the composer,
+     * starts a new run, undoes, or moves to another session.
+     */
+    __publicField(this, "autoApplied", null);
     this.deps = deps;
   }
   getStatus() {
@@ -791,6 +798,7 @@ var GuiController = class {
     const op = createOperation(draft);
     this.latestOpId = op.id;
     this.activeOp = op;
+    this.autoApplied = null;
     this.originSessionId = this.currentSessionId();
     this.opOrigins.set(op.id, this.originSessionId);
     this.backgrounded = false;
@@ -806,6 +814,7 @@ var GuiController = class {
   /** Mark the running operation cancelled and stop its polling. */
   cancel() {
     if (this.status !== "running" || this.activeOp === null) return;
+    this.autoApplied = null;
     this.cancelledOpIds.add(this.activeOp.id);
     const cancelled = transition(this.activeOp, "cancelled");
     if (cancelled !== null) this.activeOp = cancelled;
@@ -821,6 +830,21 @@ var GuiController = class {
    */
   onComposerTextChanged() {
     if (this.selfWriting) return;
+    const armed = this.autoApplied;
+    if (armed !== null) {
+      if (armed.sessionId !== this.currentSessionId()) {
+        this.autoApplied = null;
+      } else {
+        const text2 = this.deps.getComposerText();
+        if (text2 === armed.pending.op.originalText) {
+          this.markSelfWrite(armed.pending.text);
+          this.status = "succeeded";
+          this.notify();
+          return;
+        }
+        if (text2 !== armed.pending.text) this.autoApplied = null;
+      }
+    }
     if (this.status === "running") {
       this.editedWhileRunning = true;
       return;
@@ -837,6 +861,7 @@ var GuiController = class {
    * session keeps running because its result belongs to that session.
    */
   onSubmitted() {
+    this.autoApplied = null;
     if (this.status !== "running") return;
     if (this.backgrounded) return;
     this.cancel();
@@ -850,6 +875,9 @@ var GuiController = class {
    */
   onSessionChanged() {
     const current = this.currentSessionId();
+    if (this.autoApplied !== null && this.autoApplied.sessionId !== current) {
+      this.autoApplied = null;
+    }
     if (this.status === "running" && this.activeOp !== null) {
       this.backgrounded = true;
       this.editedWhileRunning = false;
@@ -873,6 +901,7 @@ var GuiController = class {
       const pending = this.pending.get(current);
       if (this.getApplyMode() === "auto" && pending !== void 0 && this.deps.getComposerText() === pending.op.originalText) {
         this.applyPendingResult();
+        this.autoApplied = { sessionId: current, pending };
         return;
       }
       this.status = "idle";
@@ -898,6 +927,7 @@ var GuiController = class {
   undo() {
     const original = this.undoFor(this.currentSessionId()).pop();
     if (original === null) return null;
+    this.autoApplied = null;
     this.markSelfWrite(original);
     if (this.status !== "running") this.status = "idle";
     this.lastError = null;

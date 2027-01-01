@@ -328,6 +328,46 @@ describe("GuiController session switching", () => {
     assert.equal(h.composer.text, "optimized in A");
   });
 
+  test("auto mode re-applies when the host restores the draft right after the switch", async () => {
+    const h = sessionHarness("draft in A", { applyMode: "auto" });
+    h.controller.start();
+    h.switchTo("B");
+    h.runs[0].resolve({ ok: true, text: "optimized in A" });
+    await tick();
+    h.switchTo("A");
+    assert.equal(h.composer.text, "optimized in A");
+
+    // The host re-renders the route and puts the stored draft back.
+    h.composer.text = "draft in A";
+    h.controller.onComposerTextChanged();
+
+    assert.equal(h.composer.text, "optimized in A", "auto mode writes the result again");
+    assert.equal(h.controller.getStatus(), "succeeded");
+    assert.equal(h.controller.canUndo(), true);
+
+    // Undo restores the original draft and does not trigger another write.
+    assert.equal(h.controller.undo(), "draft in A");
+    assert.equal(h.composer.text, "draft in A");
+  });
+
+  test("auto mode stops re-applying once the user edits the result", async () => {
+    const h = sessionHarness("draft in A", { applyMode: "auto" });
+    h.controller.start();
+    h.switchTo("B");
+    h.runs[0].resolve({ ok: true, text: "optimized in A" });
+    await tick();
+    h.switchTo("A");
+
+    h.composer.text = "my own text";
+    h.controller.onComposerTextChanged();
+    assert.equal(h.composer.text, "my own text");
+
+    // A later draft restore must not overwrite the user's own text.
+    h.composer.text = "draft in A";
+    h.controller.onComposerTextChanged();
+    assert.equal(h.composer.text, "draft in A");
+  });
+
   test("a failed background run parks nothing and leaves no error in the other session", async () => {
     const h = sessionHarness("draft in A");
     h.controller.start();

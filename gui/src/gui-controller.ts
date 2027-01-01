@@ -88,6 +88,13 @@ export class GuiController {
   private originSessionId: string | null = null;
   /** True while a running operation belongs to a session the user left. */
   private backgrounded = false;
+  /**
+   * A parked result that "auto" mode wrote into the composer. Kept armed so
+   * a host re-render that restores the draft text right after the switch can
+   * be overwritten again; cleared as soon as the user edits the composer,
+   * starts a new run, undoes, or moves to another session.
+   */
+  private autoApplied: { sessionId: string | null; pending: PendingResult } | null = null;
 
   constructor(deps: GuiControllerDeps) {
     this.deps = deps;
@@ -182,6 +189,7 @@ export class GuiController {
     const op = createOperation(draft);
     this.latestOpId = op.id;
     this.activeOp = op;
+    this.autoApplied = null;
     this.originSessionId = this.currentSessionId();
     this.opOrigins.set(op.id, this.originSessionId);
     this.backgrounded = false;
@@ -199,6 +207,7 @@ export class GuiController {
   /** Mark the running operation cancelled and stop its polling. */
   cancel(): void {
     if (this.status !== "running" || this.activeOp === null) return;
+    this.autoApplied = null;
     this.cancelledOpIds.add(this.activeOp.id);
     const cancelled = transition(this.activeOp, "cancelled");
     if (cancelled !== null) this.activeOp = cancelled;
@@ -215,6 +224,26 @@ export class GuiController {
    */
   onComposerTextChanged(): void {
     if (this.selfWriting) return;
+    const armed = this.autoApplied;
+    if (armed !== null) {
+      if (armed.sessionId !== this.currentSessionId()) {
+        this.autoApplied = null;
+      } else {
+        const text = this.deps.getComposerText();
+        if (text === armed.pending.op.originalText) {
+          // The host put the draft back right after the switch (route
+          // re-render / draft restore). The draft is still unchanged, so in
+          // auto mode the result is written again without a second undo entry.
+          this.markSelfWrite(armed.pending.text);
+          this.status = "succeeded";
+          this.notify();
+          return;
+        }
+        // Still armed while the text is our written result; any other text is
+        // a user edit and disarms it.
+        if (text !== armed.pending.text) this.autoApplied = null;
+      }
+    }
     if (this.status === "running") {
       this.editedWhileRunning = true;
       return;
@@ -232,6 +261,7 @@ export class GuiController {
    * session keeps running because its result belongs to that session.
    */
   onSubmitted(): void {
+    this.autoApplied = null;
     if (this.status !== "running") return;
     if (this.backgrounded) return;
     this.cancel();
@@ -246,6 +276,9 @@ export class GuiController {
    */
   onSessionChanged(): void {
     const current = this.currentSessionId();
+    if (this.autoApplied !== null && this.autoApplied.sessionId !== current) {
+      this.autoApplied = null;
+    }
 
     if (this.status === "running" && this.activeOp !== null) {
       // Keep the request alive; if the user is not back in the originating
@@ -281,6 +314,7 @@ export class GuiController {
         this.deps.getComposerText() === pending.op.originalText
       ) {
         this.applyPendingResult();
+        this.autoApplied = { sessionId: current, pending };
         return;
       }
       this.status = "idle";
@@ -310,6 +344,7 @@ export class GuiController {
   undo(): string | null {
     const original = this.undoFor(this.currentSessionId()).pop();
     if (original === null) return null;
+    this.autoApplied = null;
     this.markSelfWrite(original);
     if (this.status !== "running") this.status = "idle";
     this.lastError = null;

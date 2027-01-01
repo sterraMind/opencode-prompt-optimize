@@ -1,7 +1,7 @@
 # 配置文档
 
-**版本**: 1.5.1  
-**最后更新**: 2026-12-31
+**版本**: 1.5.2  
+**最后更新**: 2027-01-02
 
 ## 概述
 
@@ -64,7 +64,7 @@ OpenCode Prompt Optimizer 插件通过 OpenCode Desktop 的 GUI 插件契约（1
 
 优化请求里会带一段 `## Recent Conversation`，内容是当前会话最近 `sessionContextMessages` 条用户与助手消息中的文字，超过 `sessionContextMaxChars` 时从最早的一条开始截断。工具调用、文件附件等非文字部分不会出现，其他角色的消息也会被跳过。
 
-这一节让「把上面的测试也补上」这类接着上文写的草稿保留指代对象：优化模型能看到被引用的内容，改写出来的提示词会写出具体对象，而不是留下「上面」两个字。Desktop 端通过 `GET /api/session/{id}/message` 读取（GET 请求不需要能力声明），Web 与 TUI 端通过插件接口 `ctx.session.context` 读取；任何一边读取失败都不影响优化继续，只是没有这一节。
+这一节让「把上面的测试也补上」这类接着上文写的草稿保留指代对象：优化模型能看到被引用的内容，改写出来的提示词会写出具体对象，而不是留下「上面」两个字。Desktop 端优先读取宿主 `Timeline` 服务的 `Turns()` 会话摘要（契约 1.15 起可用，不需要请求服务器）；Timeline 为空或读取失败时，回退到 `GET /api/session/{id}/message`（GET 请求不需要能力声明）。Web 与 TUI 端通过插件接口 `ctx.session.context` 读取；任何一边读取失败都不影响优化继续，只是没有这一节。
 
 ## 插件清单
 
@@ -73,7 +73,7 @@ OpenCode Prompt Optimizer 插件通过 OpenCode Desktop 的 GUI 插件契约（1
 ```toml
 id = "opencode-prompt-optimizer"
 name = "OpenCode Prompt Optimizer"
-version = "1.2.0"
+version = "1.2.2"
 contract = "1.22"
 entry = "init.js"
 description = "Optimize the composer draft into a structured prompt"
@@ -138,7 +138,7 @@ Desktop 界面（`gui/init.js`）与 Web / TUI（`gui/index.ts` 服务端插件�
 2. **模型解析**：`modelMode` 关闭时取 `Composer.Model()`，未选模型报 "No model selected. Please choose a model first."；打开时取设置里的 `model`，未设置报 "Custom model is enabled, but no valid custom model is selected."
 3. **可用性校验**：解析出的模型必须在 `Models.List()` 中，否则报 "Model ... is no longer available."（输入框模型）或 "Custom model ... is not available."（设置里的模型）
 4. **调用执行**：`Server.RequestAsync` 向本地服务器发一个无状态请求 `POST /api/experimental/generate/text`，请求体带 `{ model: { providerID, modelID }, messages: [...] }` 与 `timeout`（秒，取 `requestTimeoutSeconds`）。插件不创建会话，也不写会话历史
-5. **上下文拼装**：按 `## User Draft` → `## Recent Conversation` → `## Project Context` 的顺序拼进提示词，会话上下文来自 `GET /api/session/{id}/message`
+5. **上下文拼装**：按 `## User Draft` → `## Recent Conversation` → `## Project Context` 的顺序拼进提示词，会话上下文优先来自宿主 `Timeline` 服务的 `Turns()`（为空或失败时来自 `GET /api/session/{id}/message`）
 
 要点：
 
@@ -184,7 +184,10 @@ Desktop 端有一套按级别过滤的诊断日志（`gui/src/debug-log.ts`）�
 | `context.fileSkipped` | debug | 文件不存在、超过 `contextMaxFileKb` 或读出来是空的 | `path`、`reason`（`missing` / `tooLarge` / `empty`） |
 | `context.readFileFailed` | warn | 单个文件读取抛错 | `path`、`error` |
 | `session.noServer` | debug | 拿不到 Server 服务，会话上下文为空 | `hasSessionId` |
-| `session.messagesFailed` | warn | `GET /api/session/{id}/message` 返回非 2xx 或抛错 | `status`、`ok`、`error` |
+| `session.collectedFromTimeline` | debug | `Timeline.Turns()` 返回了最近对话，直接采用，不请求服务器 | `sessionId`、`turns`、`used` |
+| `session.timelineEmpty` | debug | Timeline 返回空列表，回退到服务器接口读取 | `sessionId` |
+| `session.timelineFailed` | warn | Timeline 读取抛错，回退到服务器接口读取 | `sessionId`、`error` |
+| `session.messagesFailed` | warn | `GET /api/session/{id}/message` 返回非 2xx 或抛错 | `sessionId`、`status`、`ok`、`error` |
 | `session.collected` | debug | 会话上下文收集完成 | `sessionId`、`messages`、`used` |
 | `model.requestFailed` | error | 模型调用失败、超时或被取消 | `code`、`error`、`timeout` |
 
@@ -279,4 +282,6 @@ Desktop 界面插件与服务器插件读取不同的位置，需要分别处理
 | 1.3.0 | 2026-12-25 | 新增「界面语言」一节（中英文双语、语言切换即时重注册、locales 生成流程）；「正式登记」改为「正式安装」，区分 Desktop 界面插件安装脚本与服务器插件登记；入口文件补充 `locales/` 与 `icons/` |
 | 1.4.0 | 2026-12-28 | 新增「设置项」一节，11 个设置集中在 `gui/src/settings-schema.ts`，Desktop 设置页与 `opencode.json` 插件选项共用；新增「会话上下文」说明（`sessionContextMessages`、`sessionContextMaxChars`）；修正 Desktop 调用流程为无状态的 `/api/experimental/generate/text`，超时时长改为可配置 |
 | 1.5.0 | 2026-12-30 | 新增 `logLevel`、`logFullContent`、`resultApplyMode` 三个设置（设置页「高级」分组）；新增「调试日志与后台结果」一节（五级日志、事件表、全量正文日志与掩码规则、切换会话后后台结果的归属与应用方式）；Desktop 调用流程要点改为切换会话不中断、日志默认不含正文 |
+| 1.5.1 | 2026-12-31 | 修正 Desktop 开发者工具菜单路径说明 |
+| 1.5.2 | 2027-01-02 | 插件清单示例的 `version` 更正为 1.2.2；「会话上下文」「调用流程」与调试日志事件表补充 Desktop 端优先读取 `Timeline.Turns`、为空或失败时回退服务器接口的说明 |
 | 1.5.1 | 2026-12-31 | 修正查看 Desktop 日志的菜单路径：开发人员工具在菜单栏「查看」下（英文 View → Toggle Developer Tools），不在「帮助」下 |

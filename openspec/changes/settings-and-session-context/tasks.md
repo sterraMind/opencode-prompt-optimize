@@ -30,5 +30,5 @@
 - [x] 5.1 编写 `doc/hardcoded-config-audit.md`，逐项记录原来写死的数值所在文件、行号、当前值、用途，以及它变成了哪个设置或为什么仍保留为常量；验证：清单里的每个文件和行号都能在 `git show 8e3fb7f:<路径>` 里找到。
 - [x] 5.2 更新 `doc/configuration.md`（Desktop 与插件选项的设置表）、`doc/installation.md`（会话上下文不需要新的能力声明，以及升级说明）和 `README.md`；验证：三份文档都新增版本历史行。
 - [x] 5.3 执行 `pnpm run typecheck`、`pnpm test`、`pnpm build` 和 `openspec validate settings-and-session-context --strict`；验证：四条命令的退出码都是 0。
-- [ ] 5.4 把 `package.json` 和 `gui/plugin.toml` 升到 1.2.0 并发布；验证：`npm view @sterra-mind/opencode-prompt-optimizer version` 输出 1.2.0。
+- [x] 5.4 把 `package.json` 和 `gui/plugin.toml` 升到 1.2.0 并发布；验证：`npm view @sterra-mind/opencode-prompt-optimizer version` 输出 1.2.0。
 - [ ] 5.5 更新后在 Desktop 里人工验证：设置页显示三个新的分组、接着上文写的草稿能结合对话完成优化、滑块的数值在重启后保留；验证：设置页截图与 Store 值的读取结果。

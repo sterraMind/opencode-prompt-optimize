@@ -1,7 +1,7 @@
 # 安装指南
 
-**版本**: 1.0.11  
-**最后更新**: 2026-12-31
+**版本**: 1.0.12  
+**最后更新**: 2027-01-02
 
 ## 概述
 
@@ -51,10 +51,10 @@ OpenCode 2.6.6 起，一条 `opencode.json` 的 `plugins` 登记同时覆盖服�
 }
 ```
 
-也可以直接运行 `opencode plugin add @sterra-mind/opencode-prompt-optimizer`。OpenCode 会从 npm 拉取 `@sterra-mind/opencode-prompt-optimizer`（`latest` 标签当前为 1.1.0；预发布版在 `rc` 标签），服务端与 Desktop 界面都由这一条加载，不需要单独的 Desktop 安装步骤，也不需要 `--plugin-dir`。
+也可以直接运行 `opencode plugin add @sterra-mind/opencode-prompt-optimizer`。OpenCode 会从 npm 拉取 `@sterra-mind/opencode-prompt-optimizer`（`latest` 标签当前为 1.2.2；预发布版在 `rc` 标签），服务端与 Desktop 界面都由这一条加载，不需要单独的 Desktop 安装步骤，也不需要 `--plugin-dir`。
 
-- 用 `opencode plugin list` 确认显示 `opencode-prompt-optimizer 1.1.0 @sterra-mind/opencode-prompt-optimizer`
-- 更新用 `opencode plugin update`；安装预发布版本用 `opencode plugin add @sterra-mind/opencode-prompt-optimizer@rc`；固定版本时写 `"@sterra-mind/opencode-prompt-optimizer@1.1.0"`
+- 用 `opencode plugin list` 确认显示 `opencode-prompt-optimizer 1.2.2 @sterra-mind/opencode-prompt-optimizer`
+- 更新用 `opencode plugin update`；安装预发布版本用 `opencode plugin add @sterra-mind/opencode-prompt-optimizer@rc`；固定版本时写 `"@sterra-mind/opencode-prompt-optimizer@1.2.2"`
 - Desktop 第一次加载会弹确认框；在 Settings → Extensions → Plugins 可以看到开关与 Reload 按钮
 
 ### 方式 B：本地源码目录（开发用）
@@ -145,7 +145,7 @@ capabilities = ["server-write"]
 
 ## 配置
 
-11 个设置集中在 `gui/src/settings-schema.ts`，Desktop 端在 Settings → **Prompt Optimizer** 里调整，Web 与 TUI 端写在 `opencode.json` 的插件选项里，两处的键名相同：
+14 个设置集中在 `gui/src/settings-schema.ts`，Desktop 端在 Settings → **Prompt Optimizer** 里调整，Web 与 TUI 端写在 `opencode.json` 的插件选项里，两处的键名相同：
 
 ```json
 {
@@ -248,4 +248,6 @@ capabilities = ["server-write"]
 | 1.0.8 | 2026-12-28 | 「配置」一节改为指向 `gui/src/settings-schema.ts` 的 11 个设置与 `opencode.json` 插件选项示例，不再要求编辑 `DEFAULT_CONTEXT_CONFIG` |
 | 1.0.9 | 2026-12-28 | 补充 `rc` 标签预发布版本的安装命令，说明 npm 的 `latest` 与 `rc` 两个标签 |
 | 1.0.10 | 2026-12-30 | 「配置」常用项补充 `logLevel`、`logFullContent`、`resultApplyMode`；故障排查新增「优化没有读取项目或会话上下文」（按日志事件定位、临时打开正文日志），修正过时的 `maxChars` 为 `contextMaxChars` |
+| 1.0.11 | 2026-12-31 | 修正 Desktop 开发者工具菜单路径说明 |
+| 1.0.12 | 2027-01-02 | npm 安装一节的 `latest` 标签、示例输出与固定版本示例更正为 1.2.2；「配置」一节设置数量由 11 更正为 14 |
 | 1.0.11 | 2026-12-31 | 修正查看 Desktop 日志的菜单路径：开发人员工具在菜单栏「查看」下，不在「帮助」下 |

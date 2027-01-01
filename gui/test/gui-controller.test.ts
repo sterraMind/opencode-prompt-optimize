@@ -198,19 +198,23 @@ describe("GuiController failure handling", () => {
 // ---------------------------------------------------------------------------
 
 interface SessionHarness extends Harness {
-  switchTo(sessionId: string): void;
-  notifications: string[];
+  switchTo(sessionId: string | null, text?: string): void;
+  notifications: Array<string | null>;
   changes: number;
 }
 
 function sessionHarness(
   initialText = "draft in A",
-  opts: { failRun?: Error; applyMode?: "manual" | "auto" } = {},
+  opts: {
+    failRun?: Error;
+    applyMode?: "manual" | "auto";
+    sessionId?: string | null;
+  } = {},
 ): SessionHarness {
-  let current: string | null = "A";
+  let current: string | null = opts.sessionId === undefined ? "A" : opts.sessionId;
   const composer = { text: initialText };
   const runs: RunRecord[] = [];
-  const notifications: string[] = [];
+  const notifications: Array<string | null> = [];
   let changes = 0;
   let controller: GuiController;
   controller = new GuiController({
@@ -236,10 +240,10 @@ function sessionHarness(
     runs,
     notifications,
     changes,
-    switchTo(sessionId) {
+    switchTo(sessionId, text) {
       current = sessionId;
       // Each session has its own draft; simulate the host swapping it.
-      composer.text = `draft in ${sessionId}`;
+      composer.text = text ?? (sessionId === null ? "draft in draft" : `draft in ${sessionId}`);
       controller.onSessionChanged();
     },
   };
@@ -431,19 +435,35 @@ describe("GuiController session switching", () => {
     }
   });
 
-  test("a run started with no session information behaves as before", async () => {
+  test("a run started in a draft (no session id) parks its result and restores it on return", async () => {
+    const h = sessionHarness("draft in draft", { sessionId: null });
+    h.controller.start();
+    h.switchTo("B");
+    h.runs[0].resolve({ ok: true, text: "optimized in draft" });
+    await tick();
+
+    assert.equal(h.composer.text, "draft in B", "the other session is untouched");
+    assert.equal(h.controller.hasPendingResult(), false);
+
+    h.switchTo(null);
+    assert.equal(h.controller.hasPendingResult(), true, "the draft has its parked result");
+    assert.equal(h.composer.text, "draft in draft", "manual mode waits for the user");
+    assert.equal(h.controller.applyPendingResult(), true);
+    assert.equal(h.composer.text, "optimized in draft");
+    assert.equal(h.controller.undo(), "draft in draft");
+  });
+
+  test("without any session information the run still writes back", async () => {
+    // getSessionId is not provided at all: origin and current are both null,
+    // so the result belongs to the composer it started from.
     const composer = { text: "draft" };
     let resolve: ((outcome: RunOutcome) => void) | undefined;
-    let current: string | null = null;
     const controller = new GuiController({
       getComposerText: () => composer.text,
       setComposerText: (text) => void (composer.text = text),
       runOptimization: () => new Promise<RunOutcome>((r) => void (resolve = r)),
-      getSessionId: () => current,
     });
     controller.start();
-    current = "somewhere"; // Unknown at start: no binding to honour.
-    controller.onSessionChanged();
     resolve?.({ ok: true, text: "optimized" });
     await tick();
     assert.equal(composer.text, "optimized");

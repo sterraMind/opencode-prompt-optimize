@@ -59,7 +59,7 @@ export interface GuiControllerDeps {
   /** How a background result is applied on return: "manual" (default) or "auto". */
   getResultApplyMode?(): "manual" | "auto";
   /** Fires when a result is ready for (or parked against) a session. */
-  onPendingResult?(sessionId: string): void;
+  onPendingResult?(sessionId: string | null): void;
 }
 
 /** Maximum number of parked background results kept at once. */
@@ -70,8 +70,8 @@ export class GuiController {
   private readonly cancelledOpIds = new Set<string>();
   /** Undo stacks keyed by session id (null = no session context). */
   private readonly undoBySession = new Map<string | null, UndoStack>();
-  /** Parked results keyed by the session that started them. */
-  private readonly pending = new Map<string, PendingResult>();
+  /** Parked results keyed by the session that started them (null = draft). */
+  private readonly pending = new Map<string | null, PendingResult>();
   /** Originating session per operation id, so a late result finds its home. */
   private readonly opOrigins = new Map<string, string | null>();
 
@@ -126,8 +126,7 @@ export class GuiController {
 
   /** True when a parked result is waiting for the session the user is in. */
   hasPendingResult(): boolean {
-    const current = this.currentSessionId();
-    return current !== null && this.pending.has(current);
+    return this.pending.has(this.currentSessionId());
   }
 
   /**
@@ -136,7 +135,6 @@ export class GuiController {
    */
   applyPendingResult(): boolean {
     const current = this.currentSessionId();
-    if (current === null) return false;
     const pending = this.pending.get(current);
     if (pending === undefined) return false;
     this.pending.delete(current);
@@ -275,7 +273,7 @@ export class GuiController {
     }
 
     // Not running: offer a parked result for the session we arrived in.
-    if (current !== null && this.pending.has(current)) {
+    if (this.pending.has(current)) {
       const pending = this.pending.get(current);
       if (
         this.getApplyMode() === "auto" &&
@@ -353,18 +351,18 @@ export class GuiController {
     const origin = this.opOrigins.get(op.id) ?? this.originSessionId;
     this.opOrigins.delete(op.id);
     const current = this.currentSessionId();
-    const belongsToOrigin = origin === null || current === null || current === origin;
+    const belongsToOrigin = origin === current;
 
     if (!belongsToOrigin) {
       // The user moved to another session: park the result for the
       // originating session instead of touching this composer.
       if (outcome.ok && typeof outcome.text === "string") {
-        this.parkPending(origin as string, {
+        this.parkPending(origin, {
           op,
           text: outcome.text,
         });
         try {
-          this.deps.onPendingResult?.(origin as string);
+          this.deps.onPendingResult?.(origin);
         } catch {
           // Notification failures never break the flow.
         }
@@ -408,7 +406,7 @@ export class GuiController {
     this.notify();
   }
 
-  private parkPending(sessionId: string, pending: PendingResult): void {
+  private parkPending(sessionId: string | null, pending: PendingResult): void {
     // Refresh recency, then enforce the cap by evicting the oldest entry.
     this.pending.delete(sessionId);
     this.pending.set(sessionId, pending);

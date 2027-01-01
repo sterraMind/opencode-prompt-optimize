@@ -302,7 +302,10 @@ export default plugin.defineWindow((ctx) => {
       // the pill so an "apply" action can appear, and toast when the user
       // is already sitting in that session.
       pill?.Refresh();
-      if (controller.hasPendingResult() && safe(() => sessions?.Routed()?.id) === sessionId) {
+      if (
+        controller.hasPendingResult() &&
+        (safe(() => sessions?.Routed()?.id) ?? null) === sessionId
+      ) {
         toastInfo(t("toast.resultReadyTitle"), t("toast.resultReadyDescription"));
       }
     },

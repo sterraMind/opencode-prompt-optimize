@@ -694,7 +694,7 @@ var GuiController = class {
     __publicField(this, "cancelledOpIds", /* @__PURE__ */ new Set());
     /** Undo stacks keyed by session id (null = no session context). */
     __publicField(this, "undoBySession", /* @__PURE__ */ new Map());
-    /** Parked results keyed by the session that started them. */
+    /** Parked results keyed by the session that started them (null = draft). */
     __publicField(this, "pending", /* @__PURE__ */ new Map());
     /** Originating session per operation id, so a late result finds its home. */
     __publicField(this, "opOrigins", /* @__PURE__ */ new Map());
@@ -742,8 +742,7 @@ var GuiController = class {
   }
   /** True when a parked result is waiting for the session the user is in. */
   hasPendingResult() {
-    const current = this.currentSessionId();
-    return current !== null && this.pending.has(current);
+    return this.pending.has(this.currentSessionId());
   }
   /**
    * Apply the parked result of the current session, if any. Returns false
@@ -751,7 +750,6 @@ var GuiController = class {
    */
   applyPendingResult() {
     const current = this.currentSessionId();
-    if (current === null) return false;
     const pending = this.pending.get(current);
     if (pending === void 0) return false;
     this.pending.delete(current);
@@ -871,7 +869,7 @@ var GuiController = class {
       this.notify();
       return;
     }
-    if (current !== null && this.pending.has(current)) {
+    if (this.pending.has(current)) {
       const pending = this.pending.get(current);
       if (this.getApplyMode() === "auto" && pending !== void 0 && this.deps.getComposerText() === pending.op.originalText) {
         this.applyPendingResult();
@@ -934,7 +932,7 @@ var GuiController = class {
     const origin = this.opOrigins.get(op.id) ?? this.originSessionId;
     this.opOrigins.delete(op.id);
     const current = this.currentSessionId();
-    const belongsToOrigin = origin === null || current === null || current === origin;
+    const belongsToOrigin = origin === current;
     if (!belongsToOrigin) {
       if (outcome.ok && typeof outcome.text === "string") {
         this.parkPending(origin, {
@@ -1696,7 +1694,7 @@ var init_default = import_plugin.default.defineWindow((ctx) => {
     getResultApplyMode: () => settings.resultApplyMode,
     onPendingResult: (sessionId) => {
       pill?.Refresh();
-      if (controller.hasPendingResult() && safe(() => sessions?.Routed()?.id) === sessionId) {
+      if (controller.hasPendingResult() && (safe(() => sessions?.Routed()?.id) ?? null) === sessionId) {
         toastInfo(t("toast.resultReadyTitle"), t("toast.resultReadyDescription"));
       }
     },

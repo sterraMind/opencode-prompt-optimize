@@ -1,6 +1,6 @@
 {
   "name": "@sterra-mind/opencode-prompt-optimizer",
-  "version": "1.2.0-rc.7",
+  "version": "1.2.0",
   "packageManager": "pnpm@12.29.0",
   "description": "OpenCode prompt optimizer plugin: composer pill on Desktop, /optimize command on Web and TUI",
   "type": "module",

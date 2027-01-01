@@ -6,7 +6,7 @@
 # model list need no capability.
 id = "opencode-prompt-optimizer"
 name = "OpenCode Prompt Optimizer"
-version = "1.2.0-rc.5"
+version = "1.2.0-rc.6"
 contract = "1.22"
 entry = "init.js"
 description = "Optimize the composer draft into a structured prompt"

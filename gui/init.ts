@@ -53,7 +53,7 @@ import {
   type SettingDefinition,
   type SettingGroup,
 } from "./src/settings-schema.ts";
-import { collectSessionContext } from "./src/session-context.ts";
+import { collectSessionContext, type SessionTimelineService } from "./src/session-context.ts";
 import type { ModelEntry, OptimizationResult } from "./src/types.ts";
 
 /** Host "Composer" service surface used by this plugin. */
@@ -120,6 +120,7 @@ export default plugin.defineWindow((ctx) => {
   const models = ctx.GetService<ModelsService>("Models");
   const sessions = ctx.GetService<SessionsService>("Sessions");
   const server = ctx.GetService<ServerService>("Server");
+  const timeline = ctx.GetService<SessionTimelineService>("Timeline");
   const workspace = ctx.GetService<WorkspaceFs>("Workspace");
   const store = ctx.GetService<StoreService>("Store");
 
@@ -328,10 +329,10 @@ export default plugin.defineWindow((ctx) => {
           : undefined;
       const contextBlock = context !== undefined ? formatContext(context) : "";
 
-      // Recent conversation from the routed session; empty when disabled,
-      // when no session is routed, or when the request fails.
+      // Recent conversation: prefer the host's Timeline service, falling back
+      // to the session message endpoint when Timeline is unavailable.
       const sessionId = safe(() => sessions?.Routed()?.id) ?? null;
-      const sessionBlock = await collectSessionContext(server, sessionId, settings, logger);
+      const sessionBlock = await collectSessionContext(server, sessionId, settings, logger, timeline);
 
       const request = buildOptimizationRequest(draft, contextBlock, sessionBlock);
       logger.debug("prompt.assembled", {

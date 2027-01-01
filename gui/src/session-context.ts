@@ -2,7 +2,8 @@
  * Session context: recent conversation for the optimization request.
  *
  * Two read paths feed the same normalized shape:
- * - Desktop: `GET /api/session/<id>/message` through the host Server service.
+ * - Desktop: `Timeline.Turns()` (host-native turn summaries) with
+ *   `GET /api/session/<id>/message` through the host Server service as fallback.
  * - Server plugin: `ctx.session.context({ sessionID })` (AI SDK message shape).
  *
  * Only user and assistant text is kept; tool calls and other roles are
@@ -16,6 +17,11 @@ import type { OptimizerLogger } from "./debug-log.ts";
 export interface SessionMessage {
   role: "user" | "assistant";
   text: string;
+}
+
+/** Minimal shape of the host Timeline service (contract 1.15+). */
+export interface SessionTimelineService {
+  Turns(sessionId?: string): Array<{ role?: unknown; text?: unknown }> | null | undefined;
 }
 
 /** Minimal shape of the host Server service used here. */
@@ -147,8 +153,38 @@ export async function collectSessionContext(
   sessionId: string | null | undefined,
   settings: Pick<PluginSettings, "sessionContextMessages" | "sessionContextMaxChars">,
   log?: OptimizerLogger,
+  timeline?: SessionTimelineService,
 ): Promise<string> {
   if (settings.sessionContextMessages <= 0) return "";
+
+  // Preferred Desktop read path: host turn summaries need no HTTP auth or
+  // session id lookup, and `Turns()` with no argument uses the active session.
+  if (timeline !== undefined) {
+    try {
+      const turns = timeline.Turns(sessionId ?? undefined);
+      const messages = normalizeTimelineTurns(turns);
+      if (messages.length > 0) {
+        const recent = selectRecentMessages(
+          messages,
+          settings.sessionContextMessages,
+          settings.sessionContextMaxChars,
+        );
+        log?.debug("session.collectedFromTimeline", {
+          sessionId: sessionId ?? null,
+          turns: messages.length,
+          used: recent.length,
+        });
+        return formatSessionContext(recent);
+      }
+      log?.debug("session.timelineEmpty", { sessionId: sessionId ?? null });
+    } catch (err) {
+      log?.warn("session.timelineFailed", {
+        sessionId: sessionId ?? null,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  }
+
   if (server === undefined || sessionId === null || sessionId === undefined || sessionId === "") {
     log?.debug("session.noServer", { hasSessionId: sessionId !== null && sessionId !== undefined });
     return "";
@@ -188,6 +224,22 @@ export async function collectSessionContext(
     });
     return "";
   }
+}
+
+/** Map `Timeline.Turns()` summaries to the shared `{ role, text }` shape. */
+function normalizeTimelineTurns(turns: unknown): SessionMessage[] {
+  if (!Array.isArray(turns)) return [];
+  const result: SessionMessage[] = [];
+  for (const turn of turns) {
+    const record = asRecord(turn);
+    if (record === null) continue;
+    const role = record.role;
+    const text = record.text;
+    if ((role === "user" || role === "assistant") && typeof text === "string" && text.trim() !== "") {
+      result.push({ role, text });
+    }
+  }
+  return result;
 }
 
 /** Accept both a bare array and `{ messages: [...] }` envelopes. */

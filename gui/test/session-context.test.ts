@@ -333,4 +333,100 @@ describe("session-context", () => {
       assert.equal(sessionBlockFromSdk({}, DEFAULT_SETTINGS), "");
     });
   });
+
+  describe("Timeline read path", () => {
+    function recordingServer(json: unknown): {
+      server: SessionServerService;
+      calls: Array<{ method: string; path: string }>;
+    } {
+      const calls: Array<{ method: string; path: string }> = [];
+      const server: SessionServerService = {
+        EncodeUri: (text) => encodeURIComponent(text),
+        RequestAsync: async (method, path) => {
+          calls.push({ method, path });
+          return { ok: true, status: 200, json, text: "" };
+        },
+      };
+      return { server, calls };
+    }
+    const STORED_MESSAGES = [
+      { info: { role: "user" }, parts: [{ type: "text", text: "stored question" }] },
+      { info: { role: "assistant" }, parts: [{ type: "text", text: "stored answer" }] },
+    ];
+
+    it("uses Timeline.Turns as the primary Desktop source without calling Server", async () => {
+      const { server, calls } = recordingServer([]);
+      const timeline = {
+        Turns: (sessionId?: string) => {
+          assert.equal(sessionId, "s1");
+          return [
+            { role: "user", text: "earlier question" },
+            { role: "assistant", text: "earlier answer" },
+            { role: "system", text: "ignored" },
+            { role: "user", text: "current draft" },
+          ];
+        },
+      };
+      const block = await collectSessionContext(server, "s1", DEFAULT_SETTINGS, undefined, timeline);
+      assert.equal(
+        block,
+        "## Recent Conversation\n\n[user] earlier question\n\n[assistant] earlier answer\n\n[user] current draft",
+      );
+      assert.equal(calls.length, 0, "no HTTP fallback when Timeline returns turns");
+    });
+
+    it("uses the active session when no routed id is available", async () => {
+      const timeline = {
+        Turns: (sessionId?: string) => {
+          assert.equal(sessionId, undefined);
+          return [{ role: "user", text: "active session message" }];
+        },
+      };
+      const block = await collectSessionContext(
+        undefined,
+        null,
+        DEFAULT_SETTINGS,
+        undefined,
+        timeline,
+      );
+      assert.equal(block, "## Recent Conversation\n\n[user] active session message");
+    });
+
+    it("falls back to Server when Timeline is empty or throws", async () => {
+      const { server } = recordingServer(STORED_MESSAGES);
+      const emptyTimeline = { Turns: () => [] };
+      const throwingTimeline = {
+        Turns: () => {
+          throw new Error("timeline unavailable");
+        },
+      };
+      const expected = "## Recent Conversation\n\n[user] stored question\n\n[assistant] stored answer";
+      assert.equal(
+        await collectSessionContext(server, "s1", DEFAULT_SETTINGS, undefined, emptyTimeline),
+        expected,
+      );
+      assert.equal(
+        await collectSessionContext(server, "s1", DEFAULT_SETTINGS, undefined, throwingTimeline),
+        expected,
+      );
+    });
+
+    it("respects the message count limit on Timeline turns", async () => {
+      const timeline = {
+        Turns: () => [
+          { role: "user", text: "one" },
+          { role: "assistant", text: "two" },
+          { role: "user", text: "three" },
+        ],
+      };
+      const block = await collectSessionContext(
+        undefined,
+        null,
+        settingsWith({ sessionContextMessages: 2 }),
+        undefined,
+        timeline,
+      );
+      assert.equal(block, "## Recent Conversation\n\n[assistant] two\n\n[user] three");
+    });
+  });
 });

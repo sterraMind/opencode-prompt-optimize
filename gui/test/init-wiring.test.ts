@@ -237,7 +237,7 @@ describe("built gui/init.js (schema-driven settings and session context)", () =>
   });
 
   it("reads the routed session context and forwards the configured timeout", () => {
-    assert.match(bundle, /collectSessionContext\(server, sessionId, settings, logger\)/);
+    assert.match(bundle, /collectSessionContext\(server, sessionId, settings, logger, timeline\)/);
     assert.match(bundle, /sessions\?\.Routed\(\)/);
     assert.match(bundle, /requestTimeoutMs: settings\.requestTimeoutSeconds \* 1e3/);
   });
@@ -280,7 +280,7 @@ describe("init.ts reliability wiring (optimizer-reliability-and-debug)", () => {
       initSource,
       /collectContext\(dir, mentions, contextConfigFrom\(settings\), workspace, logger\)/,
     );
-    assert.match(initSource, /collectSessionContext\(server, sessionId, settings, logger\)/);
+    assert.match(initSource, /collectSessionContext\(server, sessionId, settings, logger, timeline\)/);
     assert.match(initSource, /log: logger,/);
   });
 

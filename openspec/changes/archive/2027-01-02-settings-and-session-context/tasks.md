@@ -31,4 +31,4 @@
 - [x] 5.2 更新 `doc/configuration.md`（Desktop 与插件选项的设置表）、`doc/installation.md`（会话上下文不需要新的能力声明，以及升级说明）和 `README.md`；验证：三份文档都新增版本历史行。
 - [x] 5.3 执行 `pnpm run typecheck`、`pnpm test`、`pnpm build` 和 `openspec validate settings-and-session-context --strict`；验证：四条命令的退出码都是 0。
 - [x] 5.4 把 `package.json` 和 `gui/plugin.toml` 升到 1.2.0 并发布；验证：`npm view @sterra-mind/opencode-prompt-optimizer version` 输出 1.2.0。
-- [ ] 5.5 更新后在 Desktop 里人工验证：设置页显示三个新的分组、接着上文写的草稿能结合对话完成优化、滑块的数值在重启后保留；验证：设置页截图与 Store 值的读取结果。
+- [x] 5.5 更新后在 Desktop 里人工验证：设置页显示三个新的分组、接着上文写的草稿能结合对话完成优化、滑块的数值在重启后保留（2027-01-02 在 Desktop 2.6.x 实机、插件 1.2.2 上完成：设置页「提示词优化器」按顺序显示「模型、项目上下文、会话上下文、请求、高级」五组，项目上下文组含开关、两个滑块与两个文本项，会话上下文组含两个滑块，请求组含超时滑块；在已有对话的会话里输入「把上面的测试也补上」并点「优化」，结果的 ## Goal 直接解析为"为会话上下文功能补充单元测试"，并引用只存在于该会话消息里的事实（`pnpm test` 269 通过、验收子智能体写 `accept-1.2.2.log`、任务 5.5），「撤销」逐字恢复原草稿；Desktop 11:03 重启后从 Store 读到 `customModel` 仍为重启前选的 `google/gemini-4-hydrogen`，`requestTimeoutSeconds` 120、`sessionContextMessages` 6、`sessionContextMaxChars` 6000、`logLevel` warn、`resultApplyMode` manual 与设置页显示一致。证据：设置页截图与 UIA 元素清单、`accept-1.2.2.log`、`acc-result.txt`，存于 `.tmp-run/opc-accept/`）
